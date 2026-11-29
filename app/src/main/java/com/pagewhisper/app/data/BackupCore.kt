@@ -1,5 +1,6 @@
 package com.pagewhisper.app.data
 
+import com.pagewhisper.app.discover.SourceRegistry
 import com.pagewhisper.app.model.AppSettings
 import com.pagewhisper.app.model.Novel
 import com.pagewhisper.app.model.PronRule
@@ -28,6 +29,9 @@ class BackupException(message: String) : Exception(message)
 data class CleanNovel(
     val id: String, val title: String, val url: String, val key: String,
     val chapter: String, val updated: Long, val cover: String?,
+    // v0.9.0, optional: present only for novels that came from Discover.
+    val source: String = "", val sourceId: String = "", val sourceUrl: String = "",
+    val author: String = "", val synopsis: String = "", val chapterCount: Int = 0,
 )
 
 data class CleanBackup(
@@ -60,6 +64,7 @@ object BackupCore {
     private const val COVER_MAX_CHARS = 400_000
     private val COVER_RE = Regex("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
     private val ID_RE = Regex("^[A-Za-z0-9_-]{1,40}$")
+    private val SRC_ID_RE = Regex("^[A-Za-z0-9._-]{1,200}$")
 
     private val parser = Json { isLenient = true; ignoreUnknownKeys = true }
 
@@ -157,15 +162,25 @@ object BackupCore {
             while (id in ids) id = randomId()
             ids.add(id)
             val cover = n.str("cover")?.takeIf { it.length <= COVER_MAX_CHARS && COVER_RE.matches(it) }
+            // Provider fields are untrusted too: the provider must be one we know, the id plain, the page address http(s).
+            val src = n.str("source")?.takeIf { SourceRegistry.byId(it) != null } ?: ""
+            val srcId = if (src.isEmpty()) "" else n.str("sourceId")?.takeIf { SRC_ID_RE.matches(it) } ?: ""
+            val validSource = src.isNotEmpty() && srcId.isNotEmpty()
             novels.add(
                 CleanNovel(
                     id = id,
                     title = title.trim().take(200).ifEmpty { Extractor.titleFromUrl(url!!) },
                     url = url!!,
-                    key = Extractor.novelKey(url),
+                    key = if (validSource) SourceRegistry.keyOf(src, srcId) else Extractor.novelKey(url),
                     chapter = n.str("chapter")?.take(200) ?: "",
                     updated = n.num("updated")?.toLong() ?: 0L,
                     cover = cover,
+                    source = if (validSource) src else "",
+                    sourceId = if (validSource) srcId else "",
+                    sourceUrl = if (validSource) n.str("sourceUrl")?.takeIf { httpUrl(it) } ?: url else "",
+                    author = if (validSource) n.str("author")?.take(300) ?: "" else "",
+                    synopsis = if (validSource) n.str("synopsis")?.take(4000) ?: "" else "",
+                    chapterCount = if (validSource) n.num("chapterCount")?.toInt()?.coerceIn(0, 100_000) ?: 0 else 0,
                 ),
             )
         }
@@ -210,7 +225,12 @@ object BackupCore {
                 var id = n.id
                 while (id in used) id = randomId()
                 used.add(id)
-                novels.add(Novel(id = id, title = n.title, url = n.url, key = n.key, chapter = n.chapter, updated = n.updated))
+                novels.add(
+                    Novel(
+                        id = id, title = n.title, url = n.url, key = n.key, chapter = n.chapter, updated = n.updated,
+                        source = n.source, sourceId = n.sourceId, sourceUrl = n.sourceUrl, author = n.author, synopsis = n.synopsis, chapterCount = n.chapterCount,
+                    ),
+                )
                 n.cover?.let { covers[id] = it }
             } else {
                 val l = novels[i]
@@ -268,6 +288,10 @@ object BackupCore {
                 for (n in novels) add(buildJsonObject {
                     put("id", n.id); put("title", n.title); put("url", n.url)
                     put("chapter", n.chapter); put("updated", n.updated)
+                    if (n.source.isNotEmpty()) { // only for novels from Discover, so other entries are written exactly as before
+                        put("source", n.source); put("sourceId", n.sourceId); put("sourceUrl", n.sourceUrl)
+                        put("author", n.author); put("synopsis", n.synopsis); put("chapterCount", n.chapterCount)
+                    }
                     val c = coverDataUrl(n.id)
                     if (c != null) put("cover", c) else put("cover", JsonNull)
                 })

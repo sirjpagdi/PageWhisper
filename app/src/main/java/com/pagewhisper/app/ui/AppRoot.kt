@@ -123,6 +123,7 @@ fun AppRoot(vm: AppViewModel) {
                 when (tab) {
                     Tab.READ -> ReaderScreen(vm, readerList)
                     Tab.OPEN -> OpenScreen(vm)
+                    Tab.DISCOVER -> DiscoverScreen(vm)
                     Tab.LIBRARY -> LibraryScreen(vm)
                     Tab.SETTINGS -> SettingsScreen(vm)
                 }
@@ -157,7 +158,7 @@ private fun NavBar(tab: Tab, onSelect: (Tab) -> Unit) {
     Column {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
         NavigationBar(containerColor = c.bg, contentColor = c.text, tonalElevation = 0.dp) {
-            val items = listOf(Tab.READ to ("Read" to "book"), Tab.OPEN to ("Open" to "tab-open"), Tab.LIBRARY to ("Library" to "tab-library"), Tab.SETTINGS to ("Settings" to "tab-settings"))
+            val items = listOf(Tab.READ to ("Read" to "book"), Tab.OPEN to ("Open" to "tab-open"), Tab.DISCOVER to ("Discover" to "search"), Tab.LIBRARY to ("Library" to "tab-library"), Tab.SETTINGS to ("Settings" to "tab-settings"))
             for ((t, p) in items) {
                 NavigationBarItem(
                     selected = tab == t, onClick = { onSelect(t) },

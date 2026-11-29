@@ -33,6 +33,7 @@ object PwIcons {
         "star" to listOf(P("M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z")),
         "star-fill" to listOf(P("M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z", true)),
         "plus" to listOf(P("M12 5v14M5 12h14")),
+        "search" to listOf(P(circ(11f, 11f, 6.5f)), P("M16 16l4.5 4.5")),
         "chev-down" to listOf(P("M6 9l6 6 6-6")),
         "chev-up" to listOf(P("M6 15l6-6 6 6")),
         "link" to listOf(P("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1")),

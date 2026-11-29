@@ -15,7 +15,14 @@ import com.pagewhisper.app.data.ChapterNav
 import com.pagewhisper.app.data.BackupException
 import com.pagewhisper.app.data.BackupIO
 import com.pagewhisper.app.data.CleanBackup
+import com.pagewhisper.app.data.CachedChapter
 import com.pagewhisper.app.data.Repo
+import com.pagewhisper.app.discover.FailureKind
+import com.pagewhisper.app.discover.NovelSource
+import com.pagewhisper.app.discover.SourceCapability
+import com.pagewhisper.app.discover.SourceException
+import com.pagewhisper.app.discover.SourceRegistry
+import com.pagewhisper.app.discover.NovelChapter
 import com.pagewhisper.app.model.AppSettings
 import com.pagewhisper.app.model.Novel
 import com.pagewhisper.app.model.PronRule
@@ -44,7 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class Tab { READ, OPEN, LIBRARY, SETTINGS }
+enum class Tab { READ, OPEN, DISCOVER, LIBRARY, SETTINGS }
 
 sealed interface Sheet {
     data object Reading : Sheet
@@ -62,6 +69,8 @@ data class ModelUi(val ready: Boolean, val downloading: Boolean = false, val pro
 data class RestoreUi(val backup: CleanBackup, val summary: String)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    companion object { const val MAX_PROVIDER_TOC_PAGES = 30 }
+
     private val ctx get() = getApplication<Application>()
 
     val tab = MutableStateFlow(Tab.READ)
@@ -83,6 +92,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val restore = MutableStateFlow<RestoreUi?>(null)
     /** The address open in the in-app browser (used for sites that block automatic fetching), or null. */
     val browser = MutableStateFlow<String?>(null)
+
+    /** The Discover tab: multi-source search, novel details, Add to Library. */
+    val discover = DiscoverController(viewModelScope, this)
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts.asSharedFlow()
@@ -216,11 +228,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!(u.startsWith("http://") || u.startsWith("https://"))) { fetchUi.set("Enter a valid link starting with https://", error = true); return false }
         val prepared = withContext(Dispatchers.IO) { ChapterCache.get(u) }
         if (prepared != null) { // fetched ahead of time: opens at once, and works offline
-            loadChapter(prepared.title, prepared.body, u, tocNeighbor(u, 1).ifEmpty { prepared.next }.ifEmpty { Extractor.guessNext(u) })
+            loadChapter(prepared.title, prepared.body, u, tocNeighbor(u, 1).ifEmpty { prepared.next }.ifEmpty { if (SourceRegistry.forUrl(u) != null) "" else Extractor.guessNext(u) })
             fetchUi.set("Chapter ready.")
             if (autoplay) Playback.play(0)
             return true
         }
+        val provider = if (SourceRegistry.ROUTE_ALL_ADDRESSES_ON_PROVIDER_HOSTS) SourceRegistry.forUrl(u) else null
+        if (provider != null) return openProviderChapter(provider, u, autoplay)
         fetchUi.set("Fetching…", busy = true)
         val r = Fetcher.chapter(u)
         val ex = r.getOrNull()
@@ -231,6 +245,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val nx = tocNeighbor(u, 1).ifEmpty { ex.next }.ifEmpty { Extractor.guessNext(u) } // the chapter list beats a guess
         loadChapter(ex.title, ex.body, u, nx)
+        fetchUi.set("Chapter fetched.")
+        if (autoplay) Playback.play(0)
+        return true
+    }
+
+    /**
+     * A chapter of a Discover provider. Only the chapter asked for is fetched, with the provider's own adapter (honest
+     * user agent, no reader proxy, no bot-check workaround). If the site refuses, the reader says so plainly and the
+     * Discover screen offers "Open original source". The text is kept in the local chapter cache for offline re-reading.
+     */
+    private suspend fun openProviderChapter(src: NovelSource, u: String, autoplay: Boolean): Boolean {
+        if (!src.supports(SourceCapability.CHAPTER_TEXT)) {
+            fetchUi.set("${src.displayName} has no chapter text to read in PageWhisper. Use “Open original source”.", error = true)
+            return false
+        }
+        if (src.adultsOnly && !Repo.settings.value.adultSourcesOk) {
+            fetchUi.set("${src.displayName} is for adults (18+). Confirm your age in Discover first.", error = true)
+            return false
+        }
+        fetchUi.set("Fetching…", busy = true)
+        val r = try {
+            src.chapterText(u)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: SourceException) {
+            val msg = when (e.kind) {
+                FailureKind.BLOCKED -> "${src.displayName} shows a bot check, so this chapter cannot be fetched automatically. PageWhisper does not bypass it. Use “Open original source”."
+                else -> e.message ?: "Could not fetch that chapter."
+            }
+            fetchUi.set(msg, error = true); toast("Could not fetch that chapter.")
+            return false
+        } catch (e: Throwable) {
+            fetchUi.set("Could not fetch that chapter: ${e.message ?: e.javaClass.simpleName}", error = true); toast("Could not fetch that chapter.")
+            return false
+        }
+        val body = Extractor.cleanChapterBody(r.body)
+        val nx = tocNeighbor(u, 1).ifEmpty { r.nextUrl } // the site's own next link; never a guessed address
+        withContext(Dispatchers.IO) { ChapterCache.put(u, CachedChapter(r.title, body, nx)) }
+        loadChapter(r.title, body, u, nx)
         fetchUi.set("Chapter fetched.")
         if (autoplay) Playback.play(0)
         return true
@@ -387,12 +440,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!existed) fetchCover(n.id, silent = true)
     }
 
-    fun continueNovel(n: Novel) { fetchChapter(n.url) }
+    fun continueNovel(n: Novel) {
+        if (n.source.isEmpty()) { fetchChapter(n.url); return }
+        val src = SourceRegistry.byId(n.source)
+        val neverRead = n.url == n.sourceUrl // the address is still the novel page: no chapter has been opened yet
+        when {
+            src == null || !src.supports(SourceCapability.CHAPTER_TEXT) -> { toast("This source has no chapters to read here. Use “Open original source”."); discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
+            neverRead -> {
+                val first = Repo.tocItems(n.id).firstOrNull()?.url
+                if (first != null) fetchChapter(first) else { discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
+            }
+            else -> fetchChapter(n.url)
+        }
+    }
+
+    private fun searchResultOf(n: Novel) = com.pagewhisper.app.discover.NovelSearchResult(n.source, n.sourceId, n.title, n.sourceUrl.ifEmpty { n.url }, null, n.author.ifEmpty { null }, null)
 
     // ---------- covers (Library list only) ----------
 
     private fun maybeCover(n: Novel) {
-        if (Books.isBookUrl(n.url)) return
+        if (Books.isBookUrl(n.url) || n.source.isNotEmpty()) return // Discover novels get their cover from the provider when added
         if (Repo.hasCover(n.id)) return
         if (n.coverTry != 0L && System.currentTimeMillis() - n.coverTry < 7L * 24 * 3600 * 1000) return
         fetchCover(n.id, silent = true)
@@ -401,7 +468,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun fetchCover(id: String, silent: Boolean = false) {
         viewModelScope.launch {
             val n = Repo.novels.value.firstOrNull { it.id == id } ?: return@launch
-            if (Books.isBookUrl(n.url)) return@launch
+            if (Books.isBookUrl(n.url) || n.source.isNotEmpty()) return@launch
             if (!silent) coverStatus.set("Looking for a cover…", busy = true)
             val c = try { Fetcher.findCover(n.url) } catch (_: Throwable) { null }
             if (c != null) {
@@ -416,7 +483,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun findMissingCovers() {
         viewModelScope.launch {
-            val missing = Repo.novels.value.filter { !Repo.hasCover(it.id) && !Books.isBookUrl(it.url) }
+            val missing = Repo.novels.value.filter { !Repo.hasCover(it.id) && !Books.isBookUrl(it.url) && it.source.isEmpty() }
             if (missing.isEmpty()) { libraryStatus.set("Every novel already has a cover."); return@launch }
             var ok = 0
             missing.forEachIndexed { i, n ->
@@ -456,6 +523,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val n = Repo.novels.value.firstOrNull { it.id == id } ?: return@launch
             if (Books.isBookUrl(n.url)) { tocStatus.set("An imported book has a fixed chapter list."); return@launch }
+            if (n.source.isNotEmpty()) { updateProviderToc(n); return@launch }
             tocStatus.set("Looking for the chapter list…", busy = true)
             val before = Repo.tocCount(id)
             try {
@@ -471,9 +539,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Chapter list of a Discover novel, page by page, user-started, at most [MAX_PROVIDER_TOC_PAGES] pages (the gateway spaces the requests). */
+    private suspend fun updateProviderToc(n: Novel) {
+        val src = SourceRegistry.byId(n.source)
+        if (src == null || !src.supports(SourceCapability.CHAPTER_LIST)) { tocStatus.set("This source has no chapter list.", error = true); return }
+        val all = ArrayList<NovelChapter>()
+        var page = 1
+        var failure: String? = null
+        tocStatus.set("Reading the chapter list…", busy = true)
+        while (page <= MAX_PROVIDER_TOC_PAGES) {
+            try {
+                val r = src.chapters(n.sourceId, page)
+                all.addAll(r.items)
+                tocStatus.set("Reading page $page… ${all.size} chapters so far", busy = true)
+                if (!r.hasMore || r.items.isEmpty()) break
+                page++
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: SourceException) { failure = e.message; break
+            } catch (e: Throwable) { failure = e.message; break }
+        }
+        if (all.isEmpty()) { tocStatus.set(failure ?: "No chapters were found.", error = true); return }
+        val items = ChapterList.sortChapters(all.distinctBy { it.url }.map { ChapterItem(it.number, it.title, it.url) })
+        Repo.saveToc(n.id, n.sourceUrl.ifEmpty { n.url }, items, "source:" + src.id, page)
+        Repo.setChapterCount(n.id, maxOf(n.chapterCount, items.size))
+        tocStatus.set("Found ${items.size} chapters" + (if (failure != null) " (stopped early: $failure)" else if (page > MAX_PROVIDER_TOC_PAGES) " (first $MAX_PROVIDER_TOC_PAGES pages)" else "") + ".", error = false)
+    }
+
     fun buildToc(id: String, count: Int) {
         val n = Repo.novels.value.firstOrNull { it.id == id } ?: return
         if (Books.isBookUrl(n.url)) { tocStatus.set("An imported book has a fixed chapter list."); return }
+        if (n.source.isNotEmpty()) { tocStatus.set("Use Update chapter list: this novel's chapters come from its source.", error = true); return }
         val items = TocFetcher.build(n, count)
         if (items == null) { tocStatus.set("This novel's link has no chapter number to build from.", error = true); return }
         Repo.saveToc(id, Extractor.novelPageUrl(n.url), items, "built", 0)
@@ -482,7 +578,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateAllTocs() {
         viewModelScope.launch {
-            val list = Repo.novels.value.filter { !Books.isBookUrl(it.url) }
+            val list = Repo.novels.value.filter { !Books.isBookUrl(it.url) && it.source.isEmpty() } // Discover novels update one at a time, from their own Chapters sheet
             if (list.isEmpty()) { libraryStatus.set("Add a novel by link first.", error = true); return@launch }
             var ok = 0
             list.forEachIndexed { i, n ->

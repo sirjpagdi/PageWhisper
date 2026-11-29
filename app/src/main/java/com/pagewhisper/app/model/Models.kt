@@ -29,6 +29,17 @@ data class Novel(
     val updated: Long = 0L,
     val coverTry: Long = 0L,
     val fav: Boolean = false,
+    // ---- v0.9.0: set only for novels added from Discover. Older files simply lack them (defaults apply). ----
+    /** Provider id ("novelping", "novelfull", "freewebnovel", "ranobedb"), or "" for a novel added by link or an imported book. */
+    val source: String = "",
+    /** The provider's own id for the novel (a slug or a number). */
+    val sourceId: String = "",
+    /** The original page of the novel on the provider's site; kept for attribution and "Open original source". */
+    val sourceUrl: String = "",
+    val author: String = "",
+    val synopsis: String = "",
+    /** Chapters the provider reported, or the length of the saved chapter list; 0 when unknown. */
+    val chapterCount: Int = 0,
 )
 
 @Serializable
@@ -103,6 +114,8 @@ data class AppSettings(
     val hiddenVoices: List<String> = emptyList(),
     val libGrid: Boolean = true,
     val libSort: String = "recent",
+    /** The person confirmed they are 18 or older, which unlocks providers that ask for it (FreeWebNovel). Not part of backups. */
+    val adultSourcesOk: Boolean = false,
 ) {
     fun sanitized(): AppSettings = AppSettings(
         voice = voice,
@@ -116,7 +129,9 @@ data class AppSettings(
         heat = if (heat in HEAT_MODES) heat else "cool",
         prefetch = if (prefetch in PREFETCH_MODES) prefetch else "audio",
         hiddenVoices = hiddenVoices.distinct(),
+        libGrid = libGrid,
         libSort = if (libSort in LIB_SORTS) libSort else "recent",
+        adultSourcesOk = adultSourcesOk,
     )
 
     companion object {

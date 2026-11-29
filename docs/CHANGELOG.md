@@ -1,5 +1,26 @@
 # Android changelog
 
+## 0.9.0
+- **Discover tab: multi-source novel discovery.** Search NovelPing, NovelFull, FreeWebNovel and RanobeDB at once. Each source answers on its own:
+  results appear as they arrive, each shows its source, and one source failing (offline, slow, bot check, changed page) never stops the others.
+  A source filter, Latest and Completed lists (NovelPing, NovelFull, FreeWebNovel), paging per source, a novel page with cover, synopsis,
+  genres and chapters (loaded a page at a time), **Add to Library** and **Open original source**.
+- **RanobeDB** is a metadata source through its official API: series, volumes, other titles, authors, publishers, genres and tags, releases
+  with ISBN and listed links. No chapters. At most 50 requests a minute (the site asks for no more than 60).
+- **Reading:** a chapter opened from Discover goes through the same reader, Kokoro voice, highlight, bookmarks and progress as any other.
+  Only the chapter you open is fetched; nothing is fetched ahead for these sites, and nothing is shared. A bot check, CAPTCHA, login or
+  paywall is reported, never bypassed, and the original site is offered instead.
+- **Library:** Discover novels live in the same Library. New optional fields (source, source id, original address, author, synopsis, chapter
+  count) default to empty, so old library files and backups load unchanged; backups carry the new fields only for Discover novels.
+  A novel already added by link is upgraded in place, never duplicated or replaced.
+- **FreeWebNovel is 18+:** it stays off until you confirm in Discover.
+- Provider requests use an honest user agent (no pretending to be a browser), keep a gap between requests to one site, never use the
+  reader proxy, and keep no cookies.
+- Fixed: the Library's grid/list choice was reset whenever settings were saved.
+- Tests: `DiscoverTest` (engine, partial failure, limiter, bot-check detection, RanobeDB parsing, address keys, backup compatibility).
+  Its web fixtures are synthetic.
+- versionCode 9, versionName 0.9.0. See `docs/PROVIDERS.md` for limits and unverified parts.
+
 ## 0.8.0
 - **New Library layout:** a continue-reading card with progress, a cover grid (3 columns, "CH 12/340" under each title) or a list, Favourites
   and Books filters, sorting, a heart on favourites, a tag on imported books, press and hold for the novel's actions, and a + button to add a

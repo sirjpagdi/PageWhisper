@@ -14,6 +14,7 @@ import com.pagewhisper.app.data.AudioCache
 import com.pagewhisper.app.data.Books
 import com.pagewhisper.app.data.CachedChapter
 import com.pagewhisper.app.data.ChapterCache
+import com.pagewhisper.app.discover.SourceRegistry
 import com.pagewhisper.app.data.ChapterNav
 import com.pagewhisper.app.data.Repo
 import com.pagewhisper.app.model.Section
@@ -81,7 +82,8 @@ object Prefetch {
         val mode = Repo.settings.value.prefetch
         if (mode == "off") return
         job = scope.launch {
-            fetchAhead(url, next)
+            // Provider sites (Discover): only the chapter the person opens is fetched, never the ones after it.
+            if (SourceRegistry.forUrl(url) == null) fetchAhead(url, next)
             val keep = window(url, next)
             ChapterCache.keepOnly(keep)
             AudioCache.keepOnly(keep)

@@ -1,6 +1,8 @@
 package com.pagewhisper.app.data
 
 import android.content.Context
+import com.pagewhisper.app.discover.NovelMetadata
+import com.pagewhisper.app.discover.SourceRegistry
 import com.pagewhisper.app.model.AppSettings
 import com.pagewhisper.app.model.Novel
 import com.pagewhisper.app.model.PronSet
@@ -95,38 +97,74 @@ object Repo {
         io.launch { novelsFile.write(list) }
     }
 
+    /** Keys a novel may be stored under for an address: the provider key (novels from Discover), then the link-based key. */
+    private fun keysFor(url: String): List<String> = listOfNotNull(SourceRegistry.keyForUrl(url), Extractor.novelKey(url)).filter { it.isNotEmpty() }
+
     /** Adds a novel, or updates the one with the same key. Returns it. */
     fun addNovel(title: String, url: String, chapter: String = ""): Novel {
         val key = Extractor.novelKey(url)
+        val keys = keysFor(url)
         val list = _novels.value.toMutableList()
-        val i = list.indexOfFirst { it.key == key }
-        val novel = Novel(
-            id = if (i >= 0) list[i].id else newId(),
-            title = title.trim().ifEmpty { if (i >= 0) list[i].title else Extractor.titleFromUrl(url) },
+        val i = list.indexOfFirst { it.key in keys }
+        val old = list.getOrNull(i)
+        // An existing entry is copied, never rebuilt, so fields it already has (provider, author, synopsis...) survive.
+        val novel = (old ?: Novel(id = newId(), title = "", url = url, key = key)).copy(
+            title = title.trim().ifEmpty { old?.title ?: Extractor.titleFromUrl(url) },
             url = url,
-            key = key,
-            chapter = chapter.ifEmpty { if (i >= 0) list[i].chapter else "" },
+            chapter = chapter.ifEmpty { old?.chapter ?: "" },
             updated = System.currentTimeMillis(),
-            coverTry = if (i >= 0) list[i].coverTry else 0L,
         )
         if (i >= 0) list[i] = novel else list.add(0, novel)
         saveNovels(list)
         return novel
     }
 
+    /**
+     * Adds a novel found in Discover to the same library as every other novel. If the same novel is already there (also one
+     * added by link before v0.9.0) it is upgraded in place: its id, favourite mark, bookmark, cover and title stay.
+     * Returns the novel and whether it was new.
+     */
+    fun addDiscovered(meta: NovelMetadata, chaptersKnown: Int): Pair<Novel, Boolean> {
+        val key = SourceRegistry.keyOf(meta.providerId, meta.novelId)
+        val legacy = SourceRegistry.byId(meta.providerId)?.let { SourceRegistry.legacyKeys(it, meta.novelId) }.orEmpty()
+        val list = _novels.value.toMutableList()
+        val i = list.indexOfFirst { it.key == key || it.key in legacy }
+        val old = list.getOrNull(i)
+        val novel = (old ?: Novel(id = newId(), title = meta.title.trim(), url = meta.url, key = key, updated = System.currentTimeMillis())).copy(
+            key = key,
+            source = meta.providerId,
+            sourceId = meta.novelId,
+            sourceUrl = meta.url,
+            author = meta.authors.joinToString(", ").take(300),
+            synopsis = meta.synopsis.take(4000),
+            chapterCount = maxOf(old?.chapterCount ?: 0, chaptersKnown, meta.chapterCount ?: 0),
+        )
+        if (i >= 0) list[i] = novel else list.add(0, novel)
+        saveNovels(list)
+        return novel to (old == null)
+    }
+
+    fun setChapterCount(id: String, n: Int) {
+        saveNovels(_novels.value.map { if (it.id == id && it.chapterCount != n) it.copy(chapterCount = n) else it })
+    }
+
     /** Loading any chapter of a saved novel moves its bookmark to that chapter. Returns the novel if there is one. */
     fun trackNovel(chapterTitle: String, url: String): Novel? {
         if (url.isEmpty()) return null
-        val key = Extractor.novelKey(url)
+        val keys = keysFor(url)
         val list = _novels.value.toMutableList()
-        val i = list.indexOfFirst { it.key == key }
+        val i = list.indexOfFirst { it.key in keys }
         if (i < 0) return null
         list[i] = list[i].copy(url = url, chapter = chapterTitle, updated = System.currentTimeMillis())
         saveNovels(list)
         return list[i]
     }
 
-    fun novelFor(url: String): Novel? = if (url.isEmpty()) null else Extractor.novelKey(url).let { k -> _novels.value.firstOrNull { it.key == k } }
+    fun novelFor(url: String): Novel? {
+        if (url.isEmpty()) return null
+        val keys = keysFor(url)
+        return _novels.value.firstOrNull { it.key in keys }
+    }
 
     /** Marks a novel as a favourite or not. Does not change its place in the "recently read" order. */
     fun toggleFavourite(id: String) {
@@ -134,7 +172,7 @@ object Repo {
     }
 
     fun updateNovelUrl(id: String, url: String) {
-        saveNovels(_novels.value.map { if (it.id == id) it.copy(url = url, key = Extractor.novelKey(url), updated = System.currentTimeMillis()) else it })
+        saveNovels(_novels.value.map { if (it.id == id) it.copy(url = url, key = if (it.source.isNotBlank()) it.key else Extractor.novelKey(url), updated = System.currentTimeMillis()) else it })
     }
 
     fun markCoverTry(id: String) {
