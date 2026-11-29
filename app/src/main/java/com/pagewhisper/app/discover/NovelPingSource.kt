@@ -25,21 +25,15 @@ class NovelPingSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
 
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
-            val out = LinkedHashMap<String, NovelSearchResult>()
-            // Every link to /book/{slug} that carries a title. Covers and extra lines are read from the surrounding block.
-            for (a in doc.select("a[href*=/book/]")) {
-                val url = Html.abs(base, a.attr("href")) ?: continue
-                val slug = bookSlug(url) ?: continue
-                if (Html.segments(url).size != 2) continue // novel pages only, not chapters
-                val title = Html.clean(a.attr("title").ifEmpty { a.text() })
-                if (title.isEmpty()) continue
-                if (slug in out) continue
-                val block = a.parents().firstOrNull { it.select("a[href*=/book/]").size <= 3 && it.tagName() in listOf("li", "div", "article", "tr") } ?: a.parent()
-                val summary = Html.clean(block?.selectFirst(".chapter-text, .label-title, .chapter, .text-info")?.text()).ifEmpty { null }
-                out[slug] = NovelSearchResult("novelping", slug, title.take(200), url, Html.img(base, block?.selectFirst("img")), null, summary)
+            val items = Html.novelLinks(doc, base, listOf(".list-truyen", "#list-page", "main"), { novelPageSlug(it) }).map {
+                NovelSearchResult("novelping", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block))
             }
-            return SourcePage(out.values.toList(), page, nextExists(doc, page))
+            if (items.isEmpty()) Html.unrecognisedList("NovelPing", doc, html)?.let { throw it }
+            return SourcePage(items, page, nextExists(doc, page))
         }
+
+        /** A novel's own page: /book/{slug}. Chapters (three segments) do not match. */
+        fun novelPageSlug(url: String): String? = if (Html.segments(url).size == 2) bookSlug(url) else null
 
         fun lastPage(doc: Document): Int =
             doc.select(".pagination a[href], ul.pagination a[href]").mapNotNull { Regex("[?&]page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1

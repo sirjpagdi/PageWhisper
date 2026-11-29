@@ -244,4 +244,47 @@ class DiscoverTest {
         assertEquals("", n.source); assertEquals("", n.synopsis)
         assertNotNull(n.key)
     }
+
+    // ---------- list parsing: covers and unrecognised pages ----------
+    @Test fun coverInASiblingLinkOrBackgroundIsFound() {
+        val html = """<div class="list"><div class="item"><a href="/book/one"><img data-src="/covers/one.jpg"></a><h3><a href="/book/one">One</a></h3></div>
+          <div class="item"><div class="pic" style="background-image: url('/covers/two.jpg')"></div><h3><a href="/book/two">Two</a></h3></div>
+          <div class="item"><a href="/book/three"><img src="/img/placeholder.gif" srcset="/covers/three.jpg 1x, /covers/three2.jpg 2x"></a><h3><a href="/book/three">Three</a></h3></div></div>"""
+        val r = NovelPingSource.parseList(html, "https://novelping.com/search", 1).items.associateBy { it.novelId }
+        assertEquals("https://novelping.com/covers/one.jpg", r["one"]!!.coverUrl)
+        assertEquals("https://novelping.com/covers/two.jpg", r["two"]!!.coverUrl)
+        assertEquals("https://novelping.com/covers/three.jpg", r["three"]!!.coverUrl)
+    }
+
+    @Test fun anotherNovelsCoverIsNeverBorrowed() {
+        val html = """<ul><li><a href="/book/a">A</a></li><li><img src="/covers/b.jpg"><a href="/book/b">B</a></li></ul>"""
+        val r = NovelPingSource.parseList(html, "https://novelping.com/x", 1).items.associateBy { it.novelId }
+        assertNull(r["a"]!!.coverUrl)
+        assertEquals("https://novelping.com/covers/b.jpg", r["b"]!!.coverUrl)
+    }
+
+    @Test fun listWorksWithoutKnownClassNames() {
+        val html = """<section><article><a href="/some-novel.html"><img src="/c/s.jpg"><span>Some Novel</span></a><p>Full - 3954 chapters</p></article></section>"""
+        val p = NovelFullSource.parseList(html, "https://novelfull.net/search?keyword=s", 1)
+        assertEquals("Some Novel", p.items[0].title)
+        assertEquals("Full - 3954 chapters", p.items[0].summary)
+        assertEquals("https://novelfull.net/c/s.jpg", p.items[0].coverUrl)
+    }
+
+    @Test fun unrecognisedPageReportsWhatItSawAndNoResultsIsNormal() {
+        val odd = "<html><head><title>Welcome</title></head><body><a href=\"/x/y\">y</a></body></html>"
+        try { NovelFullSource.parseList(odd, "https://novelfull.net/search", 1); throw AssertionError() }
+        catch (e: SourceException) { assertEquals(FailureKind.PARSE, e.kind); assertTrue(e.message!!.contains("Welcome")) }
+        val none = "<html><body><p>No result found for your search.</p></body></html>"
+        assertEquals(0, NovelFullSource.parseList(none, "https://novelfull.net/search", 1).items.size)
+    }
+
+    @Test fun freeWebNovelSearchFallsBackToGetWhenPostPageIsNotUnderstood() = runBlocking {
+        val good = "<div class=\"li-row\"><h3 class=\"tit\"><a href=\"/novel/lotm\">Lord</a></h3></div>"
+        val gw = object : HttpGateway {
+            override suspend fun get(url: String, headers: Map<String, String>) = HttpReply(200, good, url, emptyMap())
+            override suspend fun postForm(url: String, form: Map<String, String>) = HttpReply(200, "<html><title>x</title></html>", url, emptyMap())
+        }
+        assertEquals("lotm", FreeWebNovelSource(gw).search("lord").items[0].novelId)
+    }
 }

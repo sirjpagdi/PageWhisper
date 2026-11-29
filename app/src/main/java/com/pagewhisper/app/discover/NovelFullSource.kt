@@ -27,19 +27,15 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
 
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
-            val out = ArrayList<NovelSearchResult>()
-            for (row in doc.select(LIST_ROW)) {
-                val a = row.selectFirst("h3.truyen-title a, .truyen-title a, h3 a") ?: continue
-                val url = Html.abs(base, a.attr("href")) ?: continue
-                val slug = slugOf(url) ?: continue
-                val title = Html.clean(a.text())
-                if (title.isEmpty()) continue
-                val author = Html.clean(row.selectFirst(".author")?.text()).ifEmpty { null }
-                val chapters = Html.clean(row.selectFirst(".text-info a, .chapter-text, .label-title")?.text()).ifEmpty { null }
-                out.add(NovelSearchResult("novelfull", slug, title, url, Html.img(base, row.selectFirst("img.cover, .cover, img")), author, chapters))
+            val items = Html.novelLinks(doc, base, listOf(".list-truyen", "#list-page", ".col-truyen-main", "main"), { novelPageSlug(it) }).map {
+                NovelSearchResult("novelfull", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block))
             }
-            return SourcePage(out, page, hasNext(doc, page))
+            if (items.isEmpty()) Html.unrecognisedList("NovelFull", doc, html)?.let { throw it }
+            return SourcePage(items, page, hasNext(doc, page))
         }
+
+        /** A novel's own page: one path segment ending in .html. Chapters (two segments) and menu pages do not match. */
+        fun novelPageSlug(url: String): String? = if (Html.segments(url).size == 1) novelIdForUrlStatic(url) else null
 
         /** Highest page number the pagination links to, or 1. */
         fun lastPage(doc: Document): Int =

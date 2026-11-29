@@ -1,6 +1,7 @@
 package com.pagewhisper.app.discover
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 /** Small helpers shared by providers. Nothing here knows about any one website. */
@@ -22,13 +23,101 @@ object Html {
         return resolved.takeIf { it.startsWith("http://") || it.startsWith("https://") }
     }
 
-    /** The image address of an <img> that may be lazy loaded. */
+    private val PLACEHOLDER = Regex("(placeholder|blank|loading|lazy|spacer|1x1|no[-_]?image)", RegexOption.IGNORE_CASE)
+
+    /** The image address of an <img> that may be lazy loaded (data-* attributes, srcset). A placeholder in plain src is skipped. */
     fun img(base: String, e: Element?): String? {
         if (e == null) return null
-        for (a in listOf("data-src", "data-original", "data-lazy-src", "src")) {
-            abs(base, e.attr(a))?.let { return it }
+        for (a in listOf("data-src", "data-original", "data-lazy-src", "data-cfsrc", "data-lazy", "data-srcset", "srcset", "src")) {
+            var v = e.attr(a).trim()
+            if (v.isEmpty()) continue
+            if (a.endsWith("srcset")) v = v.split(",").first().trim().substringBefore(" ")
+            val u = abs(base, v) ?: continue
+            if (a == "src" && PLACEHOLDER.containsMatchIn(u)) continue
+            return u
         }
         return null
+    }
+
+    private val BG = Regex("url\\(['\"]?([^'\")]+)['\"]?\\)")
+
+    /** A cover set as a CSS background (style or data-bg) inside [root], for sites that do not use <img>. */
+    fun background(base: String, root: Element?): String? {
+        if (root == null) return null
+        for (e in listOf(root) + root.select("[style*=url(], [data-bg], [data-background]")) {
+            val raw = e.attr("data-bg").ifEmpty { e.attr("data-background") }
+            if (raw.isNotEmpty()) abs(base, raw)?.let { return it }
+            BG.find(e.attr("style"))?.groupValues?.get(1)?.let { u -> abs(base, u)?.let { return it } }
+        }
+        return null
+    }
+
+    /** One novel found on a list page. */
+    data class NovelLink(val slug: String, val url: String, val title: String, val cover: String?, val block: Element?)
+
+    /**
+     * Finds the novels on a list page by the shape of their links ([slugOf] gives a novel's id for a novel-page address, or
+     * null), not by CSS class names, which differ between sites and change. The cover is looked for inside the novel's own
+     * links first, then in the smallest surrounding block that holds links to that novel only. [scopes] are tried in order
+     * so a page's sidebar lists are skipped when the main list can be told apart.
+     */
+    fun novelLinks(doc: Document, base: String, scopes: List<String>, slugOf: (String) -> String?): List<NovelLink> {
+        fun collect(root: Element): List<NovelLink> {
+            val groups = LinkedHashMap<String, MutableList<Element>>()
+            val urls = HashMap<String, String>()
+            for (a in root.select("a[href]")) {
+                val u = abs(base, a.attr("href")) ?: continue
+                val slug = slugOf(u) ?: continue
+                groups.getOrPut(slug) { mutableListOf() }.add(a)
+                urls.putIfAbsent(slug, u)
+            }
+            return groups.mapNotNull { (slug, anchors) ->
+                val title = anchors.map { clean(it.attr("title")) }.firstOrNull { it.isNotEmpty() }
+                    ?: anchors.map { clean(it.text()) }.firstOrNull { it.isNotEmpty() && !it.startsWith("chapter", ignoreCase = true) }
+                    ?: anchors.map { clean(it.selectFirst("img")?.attr("alt")) }.firstOrNull { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                var cover = anchors.firstNotNullOfOrNull { img(base, it.selectFirst("img")) ?: background(base, it) }
+                var block: Element? = anchors[0].parent()
+                var p: Element? = anchors[0].parent()
+                var up = 0
+                while (p != null && up < 6) {
+                    val distinct = p.select("a[href]").mapNotNull { abs(base, it.attr("href")) }.mapNotNull(slugOf).toSet()
+                    if (distinct.size > 1) break
+                    block = p
+                    if (cover == null) cover = img(base, p.selectFirst("img")) ?: background(base, p)
+                    p = p.parent(); up++
+                }
+                NovelLink(slug, urls.getValue(slug), title.take(200), cover, block)
+            }
+        }
+        for (sel in scopes) {
+            val el = doc.selectFirst(sel) ?: continue
+            val r = collect(el)
+            if (r.isNotEmpty()) return r
+        }
+        return collect(doc)
+    }
+
+    private val SUMMARY = Regex("((?:full|ongoing|completed)\\s*-\\s*)?\\d[\\d,]*\\s+chapters?", RegexOption.IGNORE_CASE)
+
+    /** A short line such as "Full - 3954 chapters" taken from a result's block, or null. */
+    fun summaryOf(block: Element?): String? = block?.let { SUMMARY.find(clean(it.text()))?.value?.trim() }
+
+    /**
+     * Called when a list page produced no novels. If the page itself says nothing matched, that is a normal empty result (null).
+     * Otherwise the page was not understood: the error says what was seen so the parser can be corrected.
+     */
+    fun unrecognisedList(name: String, doc: Document, html: String): SourceException? {
+        val t = doc.text().lowercase().take(30_000)
+        if (listOf("no result", "not found", "no novel", "nothing found", "0 result", "did not match", "no matches", "no match").any { it in t }) return null
+        val sample = doc.select("a[href]").mapNotNull { abs(doc.location().ifEmpty { "https://x.invalid/" }, it.attr("href")) }
+            .map { it.removePrefix("https://").removePrefix("http://") }.filter { "#" !in it && "/genre" !in it }.distinct().drop(6).take(6)
+        val links = doc.select("a[href]").size
+        return SourceException(
+            FailureKind.PARSE,
+            "$name: the page loaded (title “${clean(doc.title()).take(60)}”, ${html.length / 1000} KB, $links links) but no novels were recognised." +
+                if (sample.isEmpty()) "" else " Sample links: " + sample.joinToString(", "),
+        )
     }
 
     /** The first number in a text such as "Chapter 12.5: Title" or "Full - 3954 chapters"; null if none. */

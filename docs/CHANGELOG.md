@@ -16,6 +16,8 @@
 - **FreeWebNovel is 18+:** it stays off until you confirm in Discover.
 - Provider requests use an honest user agent (no pretending to be a browser), keep a gap between requests to one site, never use the
   reader proxy, and keep no cookies.
+- List parsing for NovelPing, NovelFull and FreeWebNovel finds novels by link shape rather than CSS class names; covers are found in sibling links,
+  lazy-load attributes, srcset and CSS backgrounds. A page that loads but is not understood reports what it saw. FreeWebNovel search tries POST then GET.
 - Fixed: the Library's grid/list choice was reset whenever settings were saved.
 - Tests: `DiscoverTest` (engine, partial failure, limiter, bot-check detection, RanobeDB parsing, address keys, backup compatibility).
   Its web fixtures are synthetic.

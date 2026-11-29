@@ -119,6 +119,7 @@ private fun SearchView(vm: AppViewModel) {
     val ctl = vm.discover
     val ui by ctl.ui.collectAsStateWithLifecycle()
     val settings by Repo.settings.collectAsStateWithLifecycle()
+    val uri = LocalUriHandler.current
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -168,6 +169,7 @@ private fun SearchView(vm: AppViewModel) {
                             Text(text, Modifier.weight(1f), fontSize = 12.sp, color = if (err) c.red else c.muted)
                             val more = (st as? ProviderState.Done)?.hasMore == true
                             if (more) SoftButton("More", { ctl.loadMore(s.id) })
+                            if (st is ProviderState.Failed) SoftButton("Site", { uri.openUri(s.homeUrl) })
                         }
                     }
                 }

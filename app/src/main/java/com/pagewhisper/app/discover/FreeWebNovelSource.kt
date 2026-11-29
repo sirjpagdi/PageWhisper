@@ -1,5 +1,6 @@
 package com.pagewhisper.app.discover
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 
 /**
@@ -24,24 +25,19 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
 
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
-            val out = LinkedHashMap<String, NovelSearchResult>()
-            for (row in doc.select(".li-row, .li, li.novel-item, .list-novel .row")) {
-                val a = row.selectFirst(".tit a[href], h3 a[href], a[href*=/novel/]") ?: continue
-                val url = Html.abs(base, a.attr("href")) ?: continue
-                val slug = slugOf(url) ?: continue
-                if (Html.segments(url).size != 2) continue
-                val title = Html.clean(a.attr("title").ifEmpty { a.text() })
-                if (title.isEmpty() || slug in out) continue
-                val author = Html.clean(row.selectFirst(".s1 a[href*=/authors/], .author, .s1")?.text()).takeIf { it.isNotEmpty() && it.length < 80 }
-                val summary = Html.clean(row.selectFirst(".chapter, .s2, .chapter-text, .labels")?.text()).takeIf { it.isNotEmpty() }
-                out[slug] = NovelSearchResult("freewebnovel", slug, title.take(200), url, Html.img(base, row.selectFirst("img")), author, summary)
+            val items = Html.novelLinks(doc, base, listOf(".ul-list1", ".list-novel", ".col-content", "main"), { novelPageSlug(it) }).map {
+                NovelSearchResult("freewebnovel", it.slug, it.title, it.url, it.cover, null, Html.summaryOf(it.block))
             }
+            if (items.isEmpty()) Html.unrecognisedList("FreeWebNovel", doc, html)?.let { throw it }
             val more = doc.select(".page a[href], .pagination a[href]").any { a ->
                 val m = Regex("/(\\d+)/?$").find(a.attr("href"))?.groupValues?.get(1)?.toIntOrNull() ?: Regex("[?&]page=(\\d+)").find(a.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
                 m != null && m > page
             }
-            return SourcePage(out.values.toList(), page, more)
+            return SourcePage(items, page, more)
         }
+
+        /** A novel's own page: /novel/{slug}. Chapters (three segments) do not match. */
+        fun novelPageSlug(url: String): String? = if (Html.segments(url).size == 2) slugOf(url) else null
 
         fun parseNovel(html: String, base: String, slug: String): NovelMetadata {
             val doc = Jsoup.parse(html, base)
@@ -98,9 +94,21 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
 
     private suspend fun get(url: String, what: String): String = Challenge.check(http.get(url), what)
 
+    /** Search is tried as the form post the site's search box sends, then as a plain GET; a page that is not understood moves on to the next try. */
     override suspend fun search(query: String, page: Int): SourcePage<NovelSearchResult> {
-        val reply = http.postForm("https://freewebnovel.com/search", mapOf("searchkey" to query.trim()))
-        return parseList(Challenge.check(reply, "FreeWebNovel search"), "https://freewebnovel.com/search", 1)
+        val q = query.trim()
+        var last: SourceException? = null
+        for (attempt in 0..1) {
+            try {
+                val reply = if (attempt == 0) http.postForm("https://freewebnovel.com/search", mapOf("searchkey" to q))
+                else http.get("https://freewebnovel.com/search".toHttpUrl().newBuilder().addQueryParameter("searchkey", q).build().toString())
+                return parseList(Challenge.check(reply, "FreeWebNovel search"), "https://freewebnovel.com/search", 1)
+            } catch (e: SourceException) {
+                if (e.kind != FailureKind.PARSE) throw e
+                last = e
+            }
+        }
+        throw last ?: SourceException(FailureKind.PARSE, "FreeWebNovel: search page not understood.")
     }
 
     override suspend fun browse(kind: BrowseKind, page: Int): SourcePage<NovelSearchResult> {
