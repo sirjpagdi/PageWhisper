@@ -154,17 +154,20 @@ private fun TopBar() {
 @Composable
 private fun NavBar(tab: Tab, onSelect: (Tab) -> Unit) {
     val c = LocalPw.current
-    NavigationBar(containerColor = c.panel, contentColor = c.text) {
-        val items = listOf(Tab.READ to ("Read" to "book"), Tab.OPEN to ("Open" to "tab-open"), Tab.LIBRARY to ("Library" to "tab-library"), Tab.SETTINGS to ("Settings" to "tab-settings"))
-        for ((t, p) in items) {
-            NavigationBarItem(
-                selected = tab == t, onClick = { onSelect(t) },
-                icon = { PwIcon(p.second) }, label = { Text(p.first, fontSize = 11.sp) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = c.accent2, selectedTextColor = c.accent2, unselectedIconColor = c.muted, unselectedTextColor = c.muted,
-                    indicatorColor = c.accent.copy(alpha = 0.18f),
-                ),
-            )
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+        NavigationBar(containerColor = c.bg, contentColor = c.text, tonalElevation = 0.dp) {
+            val items = listOf(Tab.READ to ("Read" to "book"), Tab.OPEN to ("Open" to "tab-open"), Tab.LIBRARY to ("Library" to "tab-library"), Tab.SETTINGS to ("Settings" to "tab-settings"))
+            for ((t, p) in items) {
+                NavigationBarItem(
+                    selected = tab == t, onClick = { onSelect(t) },
+                    icon = { PwIcon(p.second) }, label = { Text(p.first, fontSize = 11.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = c.accent2, selectedTextColor = c.accent2, unselectedIconColor = c.muted, unselectedTextColor = c.muted,
+                        indicatorColor = c.accent.copy(alpha = 0.18f),
+                    ),
+                )
+            }
         }
     }
 }
@@ -173,7 +176,7 @@ private fun NavBar(tab: Tab, onSelect: (Tab) -> Unit) {
 private fun PlayerButton(icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, text: String = "") {
     val c = LocalPw.current
     Row(
-        modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(12.dp))
+        modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
             .background(if (primary || text.isNotEmpty()) c.accent else c.panel2)
             .alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled, onClick = onClick),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
@@ -195,10 +198,11 @@ fun PlayerBar(vm: AppViewModel) {
         "time" -> ui.sleep.remainingMs.let { r -> val s = ceil(r / 1000.0).toLong(); if (s >= 60) "${ceil(s / 60.0).toLong()}m" else "${s}s" }
         else -> ""
     }
-    Column(Modifier.fillMaxWidth().background(c.panel).padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
+    val barShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    Column(Modifier.fillMaxWidth().clip(barShape).background(c.panel).border(1.dp, c.line, barShape).padding(horizontal = 14.dp).padding(top = 12.dp, bottom = 8.dp)) {
         LinearProgressIndicator(
             progress = { if (ui.total > 0) (ui.index + 1f) / ui.total else 0f },
-            modifier = Modifier.fillMaxWidth().height3(), color = c.accent, trackColor = c.line,
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)), color = c.accent, trackColor = c.line,
         )
         Text(
             ui.status, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 12.sp, maxLines = 1,

@@ -1,6 +1,5 @@
 package com.pagewhisper.app.model
 
-import com.pagewhisper.app.tts.Supertonic
 import kotlinx.serialization.Serializable
 
 /** One pronunciation rule. See FEATURES.md ("Spec: Pronunciation rules"). */
@@ -101,9 +100,6 @@ data class AppSettings(
     val sleepLast: Int = 0,
     val heat: String = "cool",
     val prefetch: String = "audio",
-    val engine: String = "kokoro",
-    val stVoice: Int = 0,
-    val stLang: String = "en",
     val hiddenVoices: List<String> = emptyList(),
     val libGrid: Boolean = true,
     val libSort: String = "recent",
@@ -119,9 +115,6 @@ data class AppSettings(
         sleepLast = if (sleepLast in 1..600) sleepLast else 0,
         heat = if (heat in HEAT_MODES) heat else "cool",
         prefetch = if (prefetch in PREFETCH_MODES) prefetch else "audio",
-        engine = if (engine in ENGINES) engine else "kokoro",
-        stVoice = stVoice.coerceIn(0, 9),
-        stLang = if (Supertonic.languages.any { it.code == stLang }) stLang else "en",
         hiddenVoices = hiddenVoices.distinct(),
         libSort = if (libSort in LIB_SORTS) libSort else "recent",
     )
@@ -129,7 +122,6 @@ data class AppSettings(
     companion object {
         val HEAT_MODES = listOf("fast", "balanced", "cool")
         val PREFETCH_MODES = listOf("off", "text", "audio")
-        val ENGINES = listOf("kokoro", "supertonic")
         val LIB_SORTS = listOf("recent", "az", "za")
         val AMBIENT_KEYS = listOf("off", "rain", "heavy", "storm", "ocean", "insects", "forest", "wind", "fire", "brown")
     }

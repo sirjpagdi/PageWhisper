@@ -8,7 +8,7 @@ This file is the spec of the Android app's features: names, ranges, defaults and
 |---|---|
 | Fetch a chapter by link (reader service, direct, proxy) | Done (OkHttp + Jsoup) |
 | **Library as a cover grid**: continue card, favourites, sort, grid or list, + button | Done (needs a phone to check the look) |
-| **Supertonic 3 voice engine** (10 voices, 31 languages) and hiding voices | Done (needs a phone to check the sound and speed) |
+| **Hide voices** from the voice list | Done |
 | **Prepared chapters**: next 3 chapters fetched, speech made while not listening, old ones deleted | Done (WorkManager; background job needs a phone to check) |
 | **Books**: import EPUB and PDF into the library | Done (jsoup for EPUB, PDFBox for PDF; unit tested text rules) |
 | Paste, clipboard, import `.txt`, share-sheet input | Done |
@@ -395,6 +395,18 @@ Test vectors: `shared-tests.json` -> `backupMerge`. Both apps must produce the s
 
 ---
 
+## Spec: App layout and look (0.8.0)
+
+One look across the app: panels with rounded corners and a thin border, small headings made of an accent dot and spaced capitals, pill-shaped switches, and the accent color for whatever is chosen.
+
+- **Shared pieces:** a panel (with an optional icon in an accent circle, and an optional fold-open and fold-shut header), a section heading ("YOUR LIBRARY · 5"), a filter pill, a segmented control (a track with the chosen option raised in the accent color), and an action tile (icon, title, one line of help).
+- **Bottom bar:** a thin line above it and the accent-tinted pill behind the chosen tab. The player above it has rounded top corners, a thin progress line and larger rounded buttons.
+- **Read:** the title is larger; under it the novel's name and "CH n/N" (or the site, or "Imported / pasted text"); the toolbar (Aa, previous, next, Auto, full screen) is a row of pills with the switched-on one tinted. With nothing loaded there is a short welcome with "Open a chapter" and "Go to your library".
+- **Open:** "Read from the web" (fetch a chapter, with the browser fallback), "From your phone" (two tiles: import a book, text file), then "Paste text" and "Next chapter" as fold-away panels (Next chapter starts closed).
+- **Library:** as in "Spec: Library layout".
+- **Settings:** grouped under four headings: Reading (Reading style), Voice (Voice, Voice model, Prepare next chapters), Listening (Ambient sound, Playback, Pronunciation), Your data (Backup & restore, About). Every panel folds open and shut; Reading style, Voice and Playback start open (Voice model too until the model is installed), the others start closed. Whether a panel is open is remembered while the app runs.
+
+---
 ## Spec: Library layout
 
 - **Continue card** at the top: the novel read most recently (cover, title, current chapter, a progress bar and a percentage). Tap to continue.
@@ -408,29 +420,16 @@ Test vectors: `shared-tests.json` -> `backupMerge`. Both apps must produce the s
 - A favourite is a flag on the novel (`fav`); it does not change the "recently read" order. Not part of a backup of settings; it travels with the novel list.
 
 ---
-## Spec: Voices and engines
+## Spec: Voices
 
-Two voice engines run through sherpa-onnx; the person picks one in Settings → Voice.
-
-### Engines
-- **Kokoro** (default): the full-precision multilingual model (about 350 MB); the app offers its 28 English voices.
-- **Supertonic 3**: the int8 package that sherpa-onnx publishes (`sherpa-onnx-supertonic-3-tts-int8-2026-05-11`, about 150 MB): 10 voices (Female 1 to 5, Male 1 to 5; speakers 0 to 9) and 31 languages. The language of the text is chosen separately and sent with every request.
-- Each engine has its own model, downloaded once from Settings → Voice model, kept on the phone and usable offline. A model that is not the one in use can be removed to free space.
-- Supertonic needs a sherpa-onnx AAR of version 1.13.2 or newer in `app/libs`.
-- The audio of the two engines has different sample rates; the player always uses the rate the engine reports. Saved speech is keyed by engine, language, speaker, speed and text, so it is never mixed up.
-- Switching engine, voice or language applies from the next section. Heat control, chunk size, speed, preparing chapters and pronunciation rules work for both.
-
-### Hiding voices and languages
-- Settings → Voice → "Choose which voices to show": a list of ticks for the 28 Kokoro voices, the 10 Supertonic voices and the 31 Supertonic languages. Unticked ones disappear from the lists; nothing is deleted and they can be ticked again at any time.
-- At least one item stays ticked in each list. A voice that is chosen but hidden keeps working until another is picked.
-- Stored in the settings as ids: a Kokoro voice is its name, a Supertonic voice is `st:<speaker>`, a language is `lang:<code>`. Not part of backups.
-
-### Languages (Supertonic)
-Arabic ar, Bulgarian bg, Croatian hr, Czech cs, Danish da, Dutch nl, English en, Estonian et, Finnish fi, French fr, German de, Greek el, Hindi hi, Hungarian hu, Indonesian id, Italian it, Japanese ja, Korean ko, Latvian lv, Lithuanian lt, Polish pl, Portuguese pt, Romanian ro, Russian ru, Slovak sk, Slovenian sl, Spanish es, Swedish sv, Turkish tr, Ukrainian uk, Vietnamese vi.
+- One voice engine: **Kokoro** (the full-precision multilingual model, about 350 MB, downloaded once from Settings → Voice model and usable offline). The app offers its 28 English voices.
+- **Hiding voices:** Settings → Voice → "Choose which voices to show" lists the 28 voices with ticks. Unticked voices leave the voice list; nothing is deleted and they can be ticked again at any time. At least one stays ticked. A voice that is chosen but hidden keeps working until another is picked. Stored as voice ids (such as `af_heart`) in the settings; not part of backups.
+- Heat control, chunk size, speed, prepared chapters and pronunciation rules apply to the voice as described in their own sections.
+- Earlier test versions also offered an int8 Kokoro model and the Supertonic 3 engine. Both were removed; their downloaded files are deleted the first time the app starts.
 
 ### Acceptance checks
-- 28, 10 and 31 entries; hidden ids leave the lists; the choice follows the engine; bad settings are repaired; saved speech keys differ by engine and language (`VoiceCatalogTest`, `PreparedTest`).
-- Not covered by tests (needs a phone): downloading and loading the Supertonic model, how the voices sound, speed on a real phone.
+- 28 voices with unique ids; hidden ids leave the list; the default voice is a known voice; bad settings are repaired (`VoiceCatalogTest`).
+- Not covered by tests (needs a phone): how the voices sound.
 
 ---
 ## Spec: Prepared chapters

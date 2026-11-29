@@ -5,6 +5,9 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,7 +41,8 @@ fun OpenScreen(vm: AppViewModel) {
     val pickText = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFromUri(uri) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        PwCard("Fetch a chapter") {
+        SectionHeader("Read from the web")
+        PwCard("Fetch a chapter", icon = "link") {
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Chapter web address") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -50,14 +54,18 @@ fun OpenScreen(vm: AppViewModel) {
             }, Modifier.fillMaxWidth())
             Hint("The page is read directly, then through a reader service. Sites with bot protection or a login may still block it. “Read in browser” opens the page here so you can pass the check yourself, then reads it. Pasting the text always works.")
         }
-        PwCard("Import a book (EPUB or PDF)") {
-            PrimaryButton("Choose an EPUB or PDF file", {
+
+        SectionHeader("From your phone")
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionTile("book", "Import a book", "EPUB or PDF, added to your library", {
                 pickBook.launch(arrayOf("application/epub+zip", "application/pdf", "application/octet-stream"))
-            }, Modifier.fillMaxWidth(), enabled = !book.busy)
-            StatusText(book.text, book.error)
-            Hint("The book is added to your library with its chapters and cover, and stays on this phone. EPUB books keep their chapters and titles. For a PDF the text is rebuilt from the pages: paragraphs are joined, page numbers and running headers are dropped, and chapters come from the PDF's bookmarks or from headings like “Chapter 3”. Scanned PDFs have no text and cannot be read. You can also open an EPUB or PDF from your file manager with PageWhisper.")
+            }, Modifier.weight(1f), enabled = !book.busy)
+            ActionTile("file", "Text file", "Read a .txt file", { pickText.launch(arrayOf("text/plain")) }, Modifier.weight(1f))
         }
-        PwCard("Paste or import text") {
+        if (book.text.isNotEmpty()) Box(Modifier.padding(start = 4.dp, bottom = 8.dp)) { StatusText(book.text, book.error) }
+        Hint("A book keeps its chapters and cover and stays on this phone. A PDF's text is rebuilt from its pages; scanned PDFs have no text and cannot be read. You can also open an EPUB or PDF from your file manager with PageWhisper.", Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp))
+
+        PwCard("Paste text", icon = "file", collapsible = true) {
             PrimaryButton("Paste from clipboard & load", {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
@@ -67,9 +75,9 @@ fun OpenScreen(vm: AppViewModel) {
             OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Chapter title") }, singleLine = true)
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Chapter text") })
             PrimaryButton("Load chapter", { vm.loadPasted(text, title, url) }, Modifier.fillMaxWidth())
-            SoftButton("Import a .txt file", { pickText.launch(arrayOf("text/plain")) }, Modifier.fillMaxWidth())
         }
-        PwCard("Next chapter") {
+
+        PwCard("Next chapter", icon = "next", collapsible = true, startOpen = false) {
             OutlinedTextField(
                 nextUrl, { vm.nextUrl.value = it }, Modifier.fillMaxWidth(), label = { Text("Next chapter address") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),

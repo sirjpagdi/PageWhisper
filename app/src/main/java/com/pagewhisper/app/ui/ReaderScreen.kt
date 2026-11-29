@@ -55,6 +55,10 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pagewhisper.app.data.Repo
+import com.pagewhisper.app.text.Extractor
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
 import com.pagewhisper.app.model.ReadingStyle
 import com.pagewhisper.app.model.Section
 import com.pagewhisper.app.playback.Playback
@@ -145,18 +149,26 @@ fun ReaderScreen(vm: AppViewModel, listState: LazyListState) {
     val ch = chapter
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        // header: title, pronunciation and save
+        // header: title, where it stands, pronunciation and save
+        val novels by Repo.novels.collectAsStateWithLifecycle()
+        val novel = remember(novels, ch?.url) { ch?.url?.takeIf { it.isNotEmpty() }?.let { Repo.novelFor(it) } }
+        val prog = rememberProgress(novel?.id.orEmpty(), ch?.url.orEmpty())
+        val meta = listOfNotNull(
+            novel?.title?.takeIf { it.isNotBlank() && !it.equals(ch?.title, ignoreCase = true) },
+            prog.label.takeIf { it.isNotEmpty() },
+            if (novel == null) ch?.url?.let { if (it.isEmpty()) "Imported / pasted text" else Extractor.hostOf(it) } else null,
+        ).joinToString(" · ")
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text(ch?.title ?: "Your reading space", fontSize = if (fs) 16.sp else 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = c.text)
-                if (!fs) Text(ch?.url?.ifEmpty { "Imported / pasted text" } ?: "Load a chapter to begin", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.muted)
+                Text(ch?.title ?: "Your reading space", fontSize = if (fs) 16.sp else 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = c.text)
+                if (!fs) Text(if (ch == null) "Load a chapter to begin" else meta, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.muted)
             }
             IconSquare("speak", "Pronunciation fixes", ch != null) { vm.openSheet(Sheet.Pron(vm.currentNovelKey().isNotEmpty())) }
             val isSaved = ch != null && saved.any { it.url == ch.url && it.title == ch.title }
             IconSquare(if (isSaved) "star-fill" else "star", "Save chapter", ch != null) { vm.saveCurrentChapter() }
         }
         // toolbar
-        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ToolBtn(Modifier.weight(1f), text = "Aa", onClick = { vm.openSheet(Sheet.Reading) })
             ToolBtn(Modifier.weight(1f), text = "‹ Ch", enabled = ch != null && vm.hasPrev(), onClick = { vm.prev() })
             ToolBtn(Modifier.weight(1f), text = "Ch ›", enabled = ch != null, onClick = { vm.next() })
@@ -169,8 +181,11 @@ fun ReaderScreen(vm: AppViewModel, listState: LazyListState) {
         }
         if (ch == null) {
             Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Nothing loaded yet.\nFetch a chapter by link, paste its text, or open a saved one.", color = c.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
-                Box(Modifier.padding(top = 16.dp)) { PrimaryButton("Open a chapter", { vm.tab.value = Tab.OPEN }) }
+                Box(Modifier.size(76.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { PwIcon("book", tint = c.accent, size = 38.dp) }
+                Text("Nothing loaded yet", Modifier.padding(top = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Text("Fetch a chapter by link, paste its text, import a book, or pick up where you left off in your library.", Modifier.padding(top = 6.dp, bottom = 18.dp), color = c.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                PrimaryButton("Open a chapter", { vm.tab.value = Tab.OPEN }, Modifier.fillMaxWidth())
+                Box(Modifier.padding(top = 8.dp)) { SoftButton("Go to your library", { vm.tab.value = Tab.LIBRARY }, Modifier.fillMaxWidth(), icon = "tab-library") }
             }
         } else {
             val paras = remember(sections) { sections.filter { it.para >= 0 }.groupBy { it.para }.toSortedMap().values.toList() }
@@ -228,7 +243,7 @@ private fun Paragraph(group: List<Section>, active: Int, style: TextStyle, hl: C
 private fun IconSquare(icon: String, label: String, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalPw.current
     Box(
-        Modifier.padding(start = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(c.panel2).alpha(if (enabled) 1f else 0.4f)
+        Modifier.padding(start = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(c.panel).border(1.dp, c.line, RoundedCornerShape(14.dp)).alpha(if (enabled) 1f else 0.4f)
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) { PwIcon(icon, tint = c.text, size = 22.dp) }
@@ -237,14 +252,16 @@ private fun IconSquare(icon: String, label: String, enabled: Boolean, onClick: (
 @Composable
 private fun ToolBtn(modifier: Modifier, text: String? = null, icon: String? = null, enabled: Boolean = true, selected: Boolean = false, onClick: () -> Unit) {
     val c = LocalPw.current
+    val shape = RoundedCornerShape(50)
     Box(
-        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) c.accent else c.panel2)
+        modifier.heightIn(min = 40.dp).clip(shape)
+            .background(if (selected) c.accent.copy(alpha = 0.16f) else c.panel)
+            .border(1.dp, if (selected) c.accent else c.line, shape)
             .alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val contentColor = if (selected) accentContentColor(c.accent) else c.text
+        val contentColor = if (selected) c.accent else c.text
         if (icon != null) PwIcon(icon, tint = contentColor, size = 20.dp)
-        else Text(text.orEmpty(), fontSize = 13.sp, color = contentColor, maxLines = 1)
+        else Text(text.orEmpty(), fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = contentColor, maxLines = 1)
     }
 }

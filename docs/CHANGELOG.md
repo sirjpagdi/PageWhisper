@@ -1,5 +1,21 @@
 # Android changelog
 
+## 0.8.0
+- **New Library layout:** a continue-reading card with progress, a cover grid (3 columns, "CH 12/340" under each title) or a list, Favourites
+  and Books filters, sorting, a heart on favourites, a tag on imported books, press and hold for the novel's actions, and a + button to add a
+  novel by link or import a book.
+- **Every screen follows the new look.** Panels with rounded corners and a border, headings with an accent dot, pill switches, a segmented control, action
+  tiles, a bottom bar with a divider and the accent pill, and a player with rounded top corners.
+- **Read:** a larger title with the novel's name and "CH n/N" under it, a pill toolbar, and a friendlier empty state with "Open a chapter" and
+  "Go to your library".
+- **Open:** grouped as "Read from the web" and "From your phone", with tiles for importing a book or a text file; "Paste text" and "Next chapter"
+  fold away.
+- **Settings:** grouped under Reading, Voice, Listening and Your data; every panel has an icon and folds open and shut.
+- **Supertonic is removed** (Kokoro only again). Its downloaded files, and those of the earlier int8 test, are deleted the first time the app
+  starts. Hiding voices stays, for the 28 Kokoro voices. The sherpa-onnx AAR no longer needs to be 1.13.2 or newer.
+- Tests updated for the Kokoro-only catalog, hiding voices and repairing library settings.
+- versionCode 8, versionName 0.8.0.
+
 ## 0.7.0
 - **Supertonic 3 voice engine** beside Kokoro (Settings → Voice → Voice engine): 10 voices and 31 languages, the language chosen separately. It has
   its own model download (about 150 MB, the int8 package from sherpa-onnx), kept on the phone and usable offline, and an unused model can be
@@ -9,9 +25,6 @@
   voices and the 31 languages; nothing is deleted and they can be brought back; at least one stays in each list.
 - **Speech is prepared whether or not the phone is charging.** It still waits while you are listening, pauses when the phone is hot, and stops
   under 30% battery when not charging (the system also skips it when the battery is low).
-- **New Library layout:** a continue-reading card with progress, a cover grid (3 columns, "CH 12/340" under each title) or a list, Favourites
-  and Books filters, sorting, a heart on favourites, a tag on imported books, press and hold for the novel's actions, and a + button to add a
-  novel by link or import a book.
 - **Header logo:** the PageWhisper logo sits beside the name, with no background, in the accent color of the chosen theme. The drawing fills its
   box (the empty margin is cropped) and is 26 dp tall.
 - Tests for the voice lists, hiding, the engine choice and saved-speech keys (`VoiceCatalogTest`, `PreparedTest`).

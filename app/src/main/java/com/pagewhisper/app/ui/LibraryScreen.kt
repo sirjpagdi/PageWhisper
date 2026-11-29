@@ -67,48 +67,6 @@ import com.pagewhisper.app.text.Extractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** How far a novel has been read: [current] is the number of the chapter bookmarked (0 if unknown), [total] the chapters in its list. */
-private class Prog(val current: Int, val total: Int) {
-    val fraction: Float get() = if (total > 0 && current > 0) (current.toFloat() / total).coerceIn(0f, 1f) else 0f
-    val label: String get() = when {
-        total <= 0 -> ""
-        current > 0 -> "CH %,d/%,d".format(current, total)
-        else -> "%,d chapters".format(total)
-    }
-}
-
-@Composable
-private fun rememberProgress(n: Novel): Prog {
-    val tocVersion by Repo.tocVersion.collectAsStateWithLifecycle()
-    return remember(n.id, n.url, tocVersion) {
-        val items = Repo.tocItems(n.id)
-        if (items.isEmpty()) Prog(0, 0) else Prog(ChapterList.indexOf(items, n.url) + 1, items.size)
-    }
-}
-
-@Composable
-private fun rememberCover(n: Novel): ImageBitmap? {
-    val coverVersion by Repo.coverVersion.collectAsStateWithLifecycle()
-    val cover by produceState<ImageBitmap?>(null, n.id, coverVersion) {
-        value = withContext(Dispatchers.IO) { Repo.coverFile(n.id).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }
-    }
-    return cover
-}
-
-@Composable
-private fun Chip(text: String, selected: Boolean, icon: String?, onClick: () -> Unit) {
-    val c = LocalPw.current
-    val shape = RoundedCornerShape(50)
-    Row(
-        Modifier.clip(shape).background(if (selected) c.accent.copy(alpha = 0.16f) else c.panel)
-            .border(1.dp, if (selected) c.accent else c.line, shape).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) PwIcon(icon, tint = if (selected) c.accent else c.muted, size = 16.dp)
-        Text(text, fontSize = 13.sp, color = if (selected) c.accent else c.muted)
-    }
-}
-
 @Composable
 private fun Badge(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFD32F2F)).padding(horizontal = 7.dp, vertical = 3.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -151,7 +109,7 @@ fun LibraryScreen(vm: AppViewModel) {
 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("YOUR LIBRARY · ${shown.size}", Modifier.weight(1f), fontSize = 13.sp, letterSpacing = 1.sp, color = c.muted)
+                    SectionHeader("Your library", "${shown.size}", Modifier.weight(1f))
                     Box {
                         Box(Modifier.clip(RoundedCornerShape(12.dp)).background(c.panel).clickable { sortMenu = true }.padding(10.dp)) { PwIcon("sort", tint = c.text, size = 20.dp) }
                         DropdownMenu(sortMenu, { sortMenu = false }) {
@@ -172,8 +130,8 @@ fun LibraryScreen(vm: AppViewModel) {
 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Favourites", favOnly, "heart") { favOnly = !favOnly }
-                    Chip("Books", booksOnly, "book") { booksOnly = !booksOnly }
+                    PwChip("Favourites", favOnly, "heart") { favOnly = !favOnly }
+                    PwChip("Books", booksOnly, "book") { booksOnly = !booksOnly }
                 }
             }
 
@@ -257,8 +215,8 @@ fun LibraryScreen(vm: AppViewModel) {
 @Composable
 private fun ContinueCard(n: Novel, vm: AppViewModel) {
     val c = LocalPw.current
-    val cover = rememberCover(n)
-    val prog = rememberProgress(n)
+    val cover = rememberCover(n.id)
+    val prog = rememberProgress(n.id, n.url)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.panel).border(1.dp, c.line, RoundedCornerShape(16.dp)).clickable { vm.continueNovel(n) }.padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -284,8 +242,8 @@ private fun ContinueCard(n: Novel, vm: AppViewModel) {
 @Composable
 private fun NovelCell(n: Novel, vm: AppViewModel, onMenu: () -> Unit) {
     val c = LocalPw.current
-    val cover = rememberCover(n)
-    val prog = rememberProgress(n)
+    val cover = rememberCover(n.id)
+    val prog = rememberProgress(n.id, n.url)
     val isBook = Books.isBookUrl(n.url)
     Column(Modifier.fillMaxWidth().combinedClickable(onClick = { vm.continueNovel(n) }, onLongClick = onMenu), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(c.panel2).border(1.dp, c.line, RoundedCornerShape(14.dp))) {
@@ -307,8 +265,8 @@ private fun NovelCell(n: Novel, vm: AppViewModel, onMenu: () -> Unit) {
 @Composable
 private fun NovelRow(n: Novel, vm: AppViewModel, onMenu: () -> Unit) {
     val c = LocalPw.current
-    val cover = rememberCover(n)
-    val prog = rememberProgress(n)
+    val cover = rememberCover(n.id)
+    val prog = rememberProgress(n.id, n.url)
     val isBook = Books.isBookUrl(n.url)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.panel).border(1.dp, c.line, RoundedCornerShape(14.dp))
