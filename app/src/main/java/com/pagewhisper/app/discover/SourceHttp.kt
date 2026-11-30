@@ -22,7 +22,7 @@ interface HttpGateway {
 
 /**
  * Spaces requests to one host. [minIntervalMs] is the least gap between two requests; [maxPerWindow] per [windowMs] is a
- * hard ceiling (RanobeDB asks for at most 60 requests a minute; we stay at 50).
+ * hard ceiling (for sites that publish a request limit).
  */
 class RequestLimiter(
     private val minIntervalMs: Long,
@@ -91,11 +91,9 @@ object OkHttpGateway : HttpGateway {
 
     private val limiters = HashMap<String, RequestLimiter>()
 
-    /** Per-host spacing. RanobeDB: a ceiling of 50 a minute. Scraped sites: at least 1.2 s between requests. */
+    /** Per-host spacing: at least 1.2 s between two page requests to the same site. */
     @Synchronized
-    private fun limiterFor(host: String): RequestLimiter = limiters.getOrPut(host) {
-        if (host.endsWith("ranobedb.org")) RequestLimiter(minIntervalMs = 400, maxPerWindow = 50) else RequestLimiter(minIntervalMs = 1200)
-    }
+    private fun limiterFor(host: String): RequestLimiter = limiters.getOrPut(host) { RequestLimiter(minIntervalMs = 1200) }
 
     private val imageLimiters = HashMap<String, RequestLimiter>()
 
@@ -121,11 +119,11 @@ object OkHttpGateway : HttpGateway {
         run(Request.Builder().url(url).header("User-Agent", UA).header("Accept-Language", "en").apply { headers.forEach { (k, v) -> header(k, v) } }.build())
 
     /** A cover image. Same honest user agent and per-host spacing as everything else. */
-    suspend fun bytes(url: String, maxBytes: Long = 4_000_000L): ByteArray {
+    suspend fun bytes(url: String, referer: String? = null, maxBytes: Long = 4_000_000L): ByteArray {
         imageLimiterFor(url.toHttpUrl().host).acquire()
         return withContext(Dispatchers.IO) {
             try {
-                client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                client.newCall(Request.Builder().url(url).header("User-Agent", UA).apply { if (referer != null) header("Referer", referer) }.build()).execute().use { r ->
                     if (!r.isSuccessful) throw SourceException(FailureKind.HTTP, "Image: HTTP ${r.code}")
                     val src = r.body?.source() ?: throw SourceException(FailureKind.HTTP, "Image: empty answer")
                     src.request(maxBytes + 1)

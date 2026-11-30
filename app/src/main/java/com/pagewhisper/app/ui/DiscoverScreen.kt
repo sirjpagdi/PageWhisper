@@ -1,14 +1,11 @@
 package com.pagewhisper.app.ui
 
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,70 +15,69 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pagewhisper.app.data.Repo
-import com.pagewhisper.app.discover.BookDetail
 import com.pagewhisper.app.discover.FailureKind
 import com.pagewhisper.app.discover.NovelMetadata
 import com.pagewhisper.app.discover.NovelSearchResult
-import com.pagewhisper.app.discover.OkHttpGateway
 import com.pagewhisper.app.discover.ProviderState
 import com.pagewhisper.app.discover.SourceCapability
-import com.pagewhisper.app.discover.SourceLink
 import com.pagewhisper.app.discover.SourceRegistry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.Locale
 
-private object CoverMemory {
-    val cache = LruCache<String, ImageBitmap>(80)
-}
-
-private fun decodeCover(raw: ByteArray): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 360 && bounds.outHeight / (sample * 2) >= 520) sample *= 2
-    return BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-}
-
-/** A cover from a provider's address; shows a plain tile while it loads or when there is none. */
+/** A cover from a provider's address. The download is owned by [CoverLoader], so scrolling away never loses it; tap a missing cover to retry. */
 @Composable
-private fun RemoteCover(url: String?, modifier: Modifier) {
+private fun RemoteCover(url: String?, referer: String?, modifier: Modifier) {
     val c = LocalPw.current
-    val bmp by produceState<ImageBitmap?>(initialValue = url?.let { CoverMemory.cache.get(it) }, url) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var failed by remember(url) { mutableStateOf(false) }
+    val bmp by produceState<ImageBitmap?>(CoverLoader.cached(url), url, attempt) {
         if (url == null || value != null) return@produceState
-        val img = withContext(Dispatchers.IO) { runCatching { decodeCover(OkHttpGateway.bytes(url)) }.getOrNull() }
-        if (img != null) { CoverMemory.cache.put(url, img); value = img }
+        failed = false
+        val img = CoverLoader.load(url, referer)
+        value = img
+        failed = img == null
     }
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(c.panel2)) {
+    Box(
+        modifier.clip(RoundedCornerShape(10.dp)).background(c.panel2).then(if (failed) Modifier.clickable { attempt++ } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
         bmp?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (failed) Text("↻", fontSize = 18.sp, color = c.muted)
     }
 }
+
+private fun refererFor(providerId: String) = SourceRegistry.byId(providerId)?.homeUrl
 
 @Composable
 private fun SourcePill(providerId: String) {
@@ -92,6 +88,17 @@ private fun SourcePill(providerId: String) {
         label, Modifier.clip(RoundedCornerShape(50)).background(c.accent.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 3.dp),
         fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.accent, maxLines = 1,
     )
+}
+
+private fun compact(n: Int): String = when {
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+    n >= 1_000 -> String.format(Locale.US, "%.1fk", n / 1_000.0)
+    else -> n.toString()
+}
+
+private fun ratingLine(rating: Double?, reviews: Int?): String? {
+    val parts = listOfNotNull(rating?.let { String.format(Locale.US, "★ %.1f", it) }, reviews?.let { compact(it) + " reviews" })
+    return parts.joinToString(" · ").ifEmpty { null }
 }
 
 private fun failureText(f: ProviderState.Failed): String = when (f.kind) {
@@ -111,15 +118,19 @@ fun DiscoverScreen(vm: AppViewModel) {
     if (d != null) DetailView(vm, d) else SearchView(vm)
 }
 
-// ====================================================== search ======================================================
+// ====================================================== search and home ======================================================
 
 @Composable
 private fun SearchView(vm: AppViewModel) {
     val c = LocalPw.current
     val ctl = vm.discover
     val ui by ctl.ui.collectAsStateWithLifecycle()
+    val shelves by ctl.shelves.collectAsStateWithLifecycle()
     val settings by Repo.settings.collectAsStateWithLifecycle()
+    val library by Repo.novels.collectAsStateWithLifecycle()
     val uri = LocalUriHandler.current
+
+    LaunchedEffect(Unit) { ctl.loadShelves() }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -135,7 +146,6 @@ private fun SearchView(vm: AppViewModel) {
                     )
                     PrimaryButton("Search all sources", { ctl.start() }, Modifier.fillMaxWidth(), enabled = ui.query.isNotBlank(), icon = "search")
                 }
-                Label("Sources")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     for (s in SourceRegistry.all) PwChip(s.displayName + if (s.adultsOnly) " 18+" else "", s.id in ui.enabled) { ctl.toggleSource(s.id) }
                 }
@@ -160,26 +170,77 @@ private fun SearchView(vm: AppViewModel) {
                             SourcePill(s.id)
                             val (text, err) = when {
                                 needsAge -> "Waiting for 18+ confirmation" to false
-                                st == null -> (if (ui.mode == DiscoverMode.SEARCH) "Not searched" else "Not available here") to false
+                                st == null -> "Not available here" to false
                                 st is ProviderState.Loading -> "Loading…" to false
                                 st is ProviderState.Done -> (if (st.count == 0) "No results" else "${st.count} results on page ${st.page}") to false
                                 st is ProviderState.Failed -> failureText(st) to true
                                 else -> "" to false
                             }
                             Text(text, Modifier.weight(1f), fontSize = 12.sp, color = if (err) c.red else c.muted)
-                            val more = (st as? ProviderState.Done)?.hasMore == true
-                            if (more) SoftButton("More", { ctl.loadMore(s.id) })
+                            if ((st as? ProviderState.Done)?.hasMore == true) SoftButton("More", { ctl.loadMore(s.id) })
                             if (st is ProviderState.Failed) SoftButton("Site", { uri.openUri(s.homeUrl) })
                         }
                     }
+                    SoftButton("Back to trending", { ctl.clear() }, Modifier.fillMaxWidth())
                 }
             }
             if (ui.results.isEmpty() && ui.states.values.none { it is ProviderState.Loading }) item { Hint("Nothing to show. Try another spelling, or switch a source on.") }
             items(ui.results, key = { it.providerId + "|" + it.novelId }) { r -> ResultRow(r) { ctl.openDetail(r) } }
         } else {
-            item { Hint("Search once and every source you switched on answers on its own: results appear as they arrive, and one source failing never stops the others. Tap a result for its details, chapters and Add to Library.") }
+            val last = library.filter { it.source.isNotEmpty() && it.url != it.sourceUrl }.maxByOrNull { it.updated }
+            if (last != null) item {
+                PwCard("Continue reading", icon = "play") {
+                    Text(last.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (last.chapter.isNotEmpty()) Text(last.chapter, fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PrimaryButton("Continue", { vm.continueNovel(last) }, Modifier.fillMaxWidth(), icon = "play")
+                }
+            }
+            shelvesSection(this, shelves, ctl, c)
         }
         item { Hint("PageWhisper only finds and links novels, and reads a chapter on your phone when you open it. It does not copy catalogs or share text. Rights to the works stay with their owners; check each site's terms.") }
+    }
+}
+
+private fun shelvesSection(scope: androidx.compose.foundation.lazy.LazyListScope, sh: ShelvesUi, ctl: DiscoverController, c: PwColors) {
+    val loadedAny = sh.byProvider.isNotEmpty()
+    val allFailed = !sh.loading && !loadedAny && sh.states.isNotEmpty()
+    scope.item {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Popular now", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.text)
+            SoftButton("Refresh", { ctl.loadShelves(force = true) })
+        }
+    }
+    if (sh.loading && !loadedAny) scope.item { StatusText("Loading popular novels…") }
+    if (allFailed) scope.item { StatusText("The popular lists could not be loaded. Check your connection, or search above.", error = true) }
+    if (loadedAny) {
+        scope.item { Shelf("Trending", sh.trending, null) { ctl.openDetail(it) } }
+        scope.item { Shelf("Highly rated", sh.highlyRated, "None of the sources show ratings on their popular lists right now.") { ctl.openDetail(it) } }
+        scope.item { Shelf("Most reviewed", sh.mostReviewed, "None of the sources show review counts on their popular lists right now.") { ctl.openDetail(it) } }
+    }
+}
+
+@Composable
+private fun Shelf(title: String, items: List<NovelSearchResult>, emptyHint: String?, onOpen: (NovelSearchResult) -> Unit) {
+    val c = LocalPw.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text)
+        if (items.isEmpty()) {
+            if (emptyHint != null) Hint(emptyHint)
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(items, key = { it.providerId + "|" + it.novelId }) { r -> ShelfCard(r) { onOpen(r) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfCard(r: NovelSearchResult, onClick: () -> Unit) {
+    val c = LocalPw.current
+    Column(Modifier.width(104.dp).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        RemoteCover(r.coverUrl, refererFor(r.providerId), Modifier.width(104.dp).height(148.dp))
+        Text(r.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(ratingLine(r.rating, r.reviews) ?: (SourceRegistry.byId(r.providerId)?.displayName ?: ""), fontSize = 11.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -191,12 +252,13 @@ private fun ResultRow(r: NovelSearchResult, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clip(shape).background(c.panel).border(1.dp, c.line, shape).clickable(onClick = onClick).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RemoteCover(r.coverUrl, Modifier.width(56.dp).height(80.dp))
+        RemoteCover(r.coverUrl, refererFor(r.providerId), Modifier.width(56.dp).height(80.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(r.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             SourcePill(r.providerId)
             r.author?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            r.summary?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            (listOfNotNull(r.summary, ratingLine(r.rating, r.reviews))).joinToString(" · ").takeIf { it.isNotEmpty() }
+                ?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -211,46 +273,53 @@ private fun DetailView(vm: AppViewModel, d: DetailUi) {
     val source = SourceRegistry.byId(d.result.providerId)
     val meta = (d.meta as? Load.Ok)?.value
     val library by Repo.novels.collectAsStateWithLifecycle()
-    val inLibrary = library.isNotEmpty() && ctl.libraryEntry(d.result) != null
+    val entry = if (library.isEmpty()) null else ctl.libraryEntry(d.result)
+    val inLibrary = entry != null
+    val hasProgress = entry != null && entry.url != entry.sourceUrl
     val originalUrl = meta?.url ?: d.result.url
+    val referer = refererFor(d.result.providerId)
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { SoftButton("Back to results", { ctl.closeDetail() }, icon = "prev") }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                RemoteCover(meta?.coverUrl ?: d.result.coverUrl, Modifier.width(96.dp).height(138.dp))
+                RemoteCover(meta?.coverUrl ?: d.result.coverUrl, referer, Modifier.width(96.dp).height(138.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(meta?.title ?: d.result.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = c.text)
                     SourcePill(d.result.providerId)
                     val authors = meta?.authors.orEmpty().ifEmpty { listOfNotNull(d.result.author) }
                     if (authors.isNotEmpty()) Text(authors.joinToString(", "), fontSize = 13.sp, color = c.muted)
                     if (!meta?.status.isNullOrEmpty()) Text(meta!!.status, fontSize = 12.sp, color = c.muted)
+                    ratingLine(meta?.rating ?: d.result.rating, meta?.reviews ?: d.result.reviews)?.let { Text(it, fontSize = 12.sp, color = c.muted) }
                 }
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                PrimaryButton(if (inLibrary) "In your library" else "Add to Library", { ctl.addToLibrary() }, Modifier.weight(1f), enabled = meta != null && !inLibrary, icon = "plus")
-                SoftButton("Open original source", { uri.openUri(originalUrl) }, Modifier.weight(1f), icon = "external")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(
+                    if (hasProgress) "Continue reading" else "Start reading", { ctl.startReading() }, Modifier.fillMaxWidth(),
+                    enabled = hasProgress || d.chapters.isNotEmpty(), icon = "play",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SoftButton(if (inLibrary) "In your library" else "Add to Library", { if (!inLibrary) ctl.addToLibrary() }, Modifier.weight(1f), icon = "plus")
+                    SoftButton("Open original source", { uri.openUri(originalUrl) }, Modifier.weight(1f), icon = "external")
+                }
+            }
+        }
+        if (d.readProblem.isNotEmpty()) item {
+            PwCard {
+                StatusText(d.readProblem, error = true)
+                SoftButton("Open original source", { uri.openUri(originalUrl) }, Modifier.fillMaxWidth(), icon = "external")
             }
         }
         when (val m = d.meta) {
             is Load.Loading -> item { StatusText("Loading details…") }
             is Load.Failed -> item { StatusText(if (m.kind == FailureKind.BLOCKED) "The site shows a bot check, so details cannot be fetched here. Use “Open original source”." else m.message, error = true) }
-            is Load.Ok -> {
-                detailBody(this, m.value)
-                items(m.value.volumes, key = { "v" + it.bookId }) { v -> VolumeRow(vm, d, v.bookId, v.title, v.date, v.coverUrl) }
-            }
+            is Load.Ok -> detailBody(this, m.value)
         }
 
         if (source?.supports(SourceCapability.CHAPTER_LIST) == true) {
             item { SectionHeader("Chapters", trailing = if (d.chapters.isEmpty()) null else "${d.chapters.size} loaded") }
-            if (d.readProblem.isNotEmpty()) item {
-                PwCard {
-                    StatusText(d.readProblem, error = true)
-                    SoftButton("Open original source", { uri.openUri(originalUrl) }, Modifier.fillMaxWidth(), icon = "external")
-                }
-            }
             items(d.chapters, key = { it.url }) { ch ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.panel).clickable { ctl.readChapter(ch) }.padding(horizontal = 12.dp, vertical = 11.dp),
@@ -273,8 +342,6 @@ private fun DetailView(vm: AppViewModel, d: DetailUi) {
                     }
                 }
             }
-        } else {
-            item { Hint("This source lists books and releases only; it has no chapters to read. Use the release links above.") }
         }
         item { Hint(source?.accessNote.orEmpty()) }
     }
@@ -292,53 +359,4 @@ private fun detailBody(scope: androidx.compose.foundation.lazy.LazyListScope, m:
             for ((k, v) in facts) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { Label(k); Text(v, fontSize = 13.sp, color = LocalPw.current.text) }
         }
     }
-    if (m.links.isNotEmpty()) scope.item { LinksCard("Links", m.links) }
-    if (m.volumes.isNotEmpty()) scope.item { Text("Volumes · ${m.volumes.size}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = LocalPw.current.text) }
-}
-
-@Composable
-private fun LinksCard(title: String, links: List<SourceLink>) {
-    val uri = LocalUriHandler.current
-    PwCard(title, icon = "link") {
-        for (l in links) SoftButton(l.label, { uri.openUri(l.url) }, Modifier.fillMaxWidth(), icon = "external")
-    }
-}
-
-/** One RanobeDB volume: tap for its releases and where they are listed. */
-@Composable
-fun VolumeRow(vm: AppViewModel, d: DetailUi, bookId: String, title: String, date: String, cover: String?) {
-    val c = LocalPw.current
-    val load = d.volumes[bookId]
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.panel).border(1.dp, c.line, RoundedCornerShape(14.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { vm.discover.loadVolume(bookId) }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RemoteCover(cover, Modifier.width(40.dp).height(58.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (date.isNotEmpty()) Text(date, fontSize = 12.sp, color = c.muted)
-            }
-            PwIcon(if (load is Load.Ok) "chev-up" else "chev-down", tint = c.muted, size = 20.dp)
-        }
-        when (load) {
-            is Load.Loading -> StatusText("Loading releases…")
-            is Load.Failed -> StatusText(load.message, error = true)
-            is Load.Ok -> ReleaseList(load.value)
-            null -> {}
-        }
-    }
-}
-
-@Composable
-private fun ReleaseList(b: BookDetail) {
-    val c = LocalPw.current
-    val uri = LocalUriHandler.current
-    if (b.releases.isEmpty()) { StatusText("No releases are listed for this volume."); return }
-    for (r in b.releases.take(12)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(listOf(r.format, r.language, r.date).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.text)
-            if (r.title.isNotEmpty()) Text(r.title, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            r.isbn13?.let { Text("ISBN $it", fontSize = 11.sp, color = c.muted) }
-            for (l in r.links) SoftButton(l.label, { uri.openUri(l.url) }, Modifier.fillMaxWidth(), icon = "external")
-        }
-    }
-    SoftButton("Open on RanobeDB", { uri.openUri(b.url) }, Modifier.fillMaxWidth(), icon = "external")
 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
@@ -42,6 +43,10 @@ fun OpenScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         SectionHeader("Read from the web")
+        PwCard("Find a novel", icon = "search") {
+            Text("Search NovelPing, NovelFull and FreeWebNovel together, see what is popular, and start reading without pasting a link.", fontSize = 13.sp, color = LocalPw.current.text)
+            PrimaryButton("Open Discover", { vm.tab.value = Tab.DISCOVER }, Modifier.fillMaxWidth(), icon = "search")
+        }
         PwCard("Fetch a chapter", icon = "link") {
             OutlinedTextField(
                 url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Chapter web address") }, singleLine = true,

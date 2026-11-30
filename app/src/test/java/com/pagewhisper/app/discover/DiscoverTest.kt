@@ -16,8 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * NOTE: the HTML and JSON below are SYNTHETIC fixtures written for these tests (RanobeDB's from the types in its official
- * API docs). They check PageWhisper's own logic. They do not prove the live websites still match the selectors.
+ * NOTE: the HTML below is a They check PageWhisper's own logic. They do not prove the live websites still match the selectors.
  */
 class DiscoverTest {
     private class Fake(
@@ -90,66 +89,6 @@ class DiscoverTest {
         try { Challenge.check(HttpReply(429, "", "https://x/", emptyMap()), "t"); throw AssertionError() } catch (e: SourceException) { assertEquals(FailureKind.RATE_LIMITED, e.kind) }
     }
 
-    // ---------- RanobeDB ----------
-    @Test fun ranobeSearchParsesSeriesAndPaging() {
-        val json = """{"series":[{"id":7,"lang":"en","romaji":null,"hidden":false,"locked":false,"title":"Test Series","olang":"ja","c_num_books":3,
-          "title_orig":"テスト","romaji_orig":null,"book":{"id":70,"image":{"id":1,"filename":"abc.jpg","height":1,"nsfw":false,"spoiler":false,"width":1}},"volumes":{"count":"3"}},
-          {"id":8,"title":"Hidden","hidden":true}],"count":"2","currentPage":1,"totalPages":3}"""
-        val p = RanobeDbSource.parseSearch(json)
-        assertEquals(1, p.items.size)
-        assertEquals("7", p.items[0].novelId)
-        assertEquals("ranobedb", p.items[0].providerId)
-        assertEquals(RanobeDbSource.IMAGE_BASE + "abc.jpg", p.items[0].coverUrl)
-        assertTrue(p.hasMore)
-    }
-
-    @Test fun ranobeNsfwCoverIsDropped() {
-        val json = """{"series":[{"id":1,"title":"X","book":{"id":2,"image":{"filename":"n.jpg","nsfw":true}}}],"currentPage":1,"totalPages":1}"""
-        assertNull(RanobeDbSource.parseSearch(json).items[0].coverUrl)
-    }
-
-    @Test fun ranobeSeriesMetadata() {
-        val json = """{"id":7,"title":"Test Series","title_orig":"テスト","romaji":"Tesuto","aliases":"Alias One\nAlias Two","publication_status":"ongoing",
-          "description":"A story.","web_novel":"https://example.com/wn",
-          "staff":[{"role_type":"author","name":"Writer","staff_id":1},{"role_type":"artist","name":"Drawer","staff_id":2}],
-          "tags":[{"id":1,"name":"Fantasy","ttype":"genre"},{"id":2,"name":"Magic","ttype":"tag"}],
-          "publishers":[{"id":3,"name":"Pub","publisher_type":"publisher"}],
-          "books":[{"id":70,"title":"Vol 1","c_release_date":20190210,"image":null},{"id":71,"title":"Vol 2","c_release_date":20190999,"image":{"filename":"v2.jpg","nsfw":false}}]}"""
-        val m = RanobeDbSource.parseSeries(json)
-        assertEquals(listOf("Writer"), m.authors)
-        assertEquals(listOf("Fantasy"), m.genres)
-        assertEquals(listOf("Magic"), m.tags)
-        assertTrue("Alias Two" in m.altTitles)
-        assertEquals("2019-02-10", m.volumes[0].date)
-        assertEquals("2019-09", m.volumes[1].date)
-        assertEquals(RanobeDbSource.IMAGE_BASE + "v2.jpg", m.coverUrl)
-        assertTrue(m.links.any { it.url == "https://example.com/wn" })
-        assertNull(m.chapterCount)
-    }
-
-    @Test fun ranobeBookReleasesAndLinks() {
-        val json = """{"id":70,"title":"Vol 1","description":"d","releases":[{"id":1,"lang":"en","title":"Vol 1 EN","release_date":20200101,"format":"digital",
-          "isbn13":"9780000000000","hidden":false,"website":"https://pub.example/v1","amazon":null,"bookwalker":"https://bw.example/1"}],"publishers":[],"editions":[]}"""
-        val b = RanobeDbSource.parseBook(json)
-        assertEquals(1, b.releases.size)
-        assertEquals(2, b.releases[0].links.size)
-        assertEquals("2020-01-01", b.releases[0].date)
-    }
-
-    @Test fun ranobeBadJsonIsAParseFailure() {
-        try { RanobeDbSource.parseSearch("<html>"); throw AssertionError() } catch (e: SourceException) { assertEquals(FailureKind.PARSE, e.kind) }
-    }
-
-    @Test fun ranobeHasNoChapters() = runBlocking {
-        val s = RanobeDbSource(object : HttpGateway {
-            override suspend fun get(url: String, headers: Map<String, String>) = HttpReply(200, "{}", url, emptyMap())
-            override suspend fun postForm(url: String, form: Map<String, String>) = HttpReply(200, "{}", url, emptyMap())
-        })
-        assertFalse(s.supports(SourceCapability.CHAPTER_TEXT))
-        assertFalse(s.supports(SourceCapability.CHAPTER_LIST))
-        try { s.chapterText("https://ranobedb.org/series/1"); throw AssertionError() } catch (e: SourceException) { assertEquals(FailureKind.UNSUPPORTED, e.kind) }
-    }
-
     // ---------- addresses and keys ----------
     @Test fun registryMapsAddressesToProviderKeys() {
         assertEquals("novelping:my-novel-2", SourceRegistry.keyForUrl("https://novelping.com/book/my-novel-2/chapter-5-x"))
@@ -158,7 +97,9 @@ class DiscoverTest {
         assertNull(SourceRegistry.keyForUrl("https://novelfull.net/genre/Action"))
         assertNull(SourceRegistry.keyForUrl("https://novelfull.net/search?keyword=x"))
         assertEquals("freewebnovel:lotm", SourceRegistry.keyForUrl("https://freewebnovel.com/novel/lotm/chapter-3"))
-        assertEquals("ranobedb:12", SourceRegistry.keyForUrl("https://ranobedb.org/series/12"))
+        assertNull(SourceRegistry.keyForUrl("https://ranobedb.org/series/12")) // retired source
+        assertNull(SourceRegistry.byId("ranobedb"))
+        assertEquals(3, SourceRegistry.all.size)
         assertNull(SourceRegistry.keyForUrl("https://novelping.com.evil.example/book/x"))
         assertNull(SourceRegistry.keyForUrl("https://example.com/book/x"))
     }
@@ -286,5 +227,57 @@ class DiscoverTest {
             override suspend fun postForm(url: String, form: Map<String, String>) = HttpReply(200, "<html><title>x</title></html>", url, emptyMap())
         }
         assertEquals("lotm", FreeWebNovelSource(gw).search("lord").items[0].novelId)
+    }
+
+    // ---------- search engine: ranking, cache, retry, ratings ----------
+    @Test fun exactAndPrefixTitlesRankFirst() {
+        val items = listOf(hit("a", "1", "Return of the Mad Demon"), hit("b", "2", "Demon"), hit("c", "3", "Demon Hunter"), hit("a", "4", "Unrelated"))
+        val ranked = Relevance.rank("demon", items).map { it.novelId }
+        assertEquals(listOf("2", "3", "1"), ranked.take(3))
+        assertEquals(100, Relevance.score("Demon!", "demon"))
+        assertEquals("4", ranked.last())
+    }
+
+    @Test fun rankingKeepsArrivalOrderForTies() {
+        val items = listOf(hit("b", "9", "Moon Tale"), hit("a", "1", "Moon Tale"))
+        assertEquals(listOf("9", "1"), Relevance.rank("moon tale", items).map { it.novelId })
+    }
+
+    @Test fun pageCacheServesRepeatsAndExpires() = runBlocking {
+        var t = 0L
+        PageCache.clear(); PageCache.now = { t }
+        var calls = 0
+        val load: suspend () -> SourcePage<NovelSearchResult> = { calls++; SourcePage(listOf(hit("a", "1", "T")), 1, false) }
+        PageCache.cached("k", 1000, load); PageCache.cached("k", 1000, load)
+        assertEquals(1, calls)
+        t = 2000
+        PageCache.cached("k", 1000, load)
+        assertEquals(2, calls)
+        PageCache.now = System::currentTimeMillis
+    }
+
+    @Test fun failuresAreNotCached() = runBlocking {
+        PageCache.clear()
+        try { PageCache.cached("f", 1000) { throw SourceException(FailureKind.NETWORK, "x") }; throw AssertionError() } catch (_: SourceException) {}
+        assertNull(PageCache.get("f", 1000))
+    }
+
+    @Test fun networkDropIsRetriedOnceButBotChecksAreNot() = runBlocking {
+        var n = 0
+        val ok = DiscoverEngine.withRetry { n++; if (n == 1) throw SourceException(FailureKind.NETWORK, "drop") else "ok" }
+        assertEquals("ok", ok); assertEquals(2, n)
+        var m = 0
+        try { DiscoverEngine.withRetry<String> { m++; throw SourceException(FailureKind.BLOCKED, "bot") }; throw AssertionError() } catch (e: SourceException) { assertEquals(FailureKind.BLOCKED, e.kind) }
+        assertEquals(1, m)
+    }
+
+    @Test fun ratingsAndReviewCountsAreReadWhenShownAndNullWhenNot() {
+        val html = """<ul><li><a href="/book/rated">Rated</a><span>4.5/5</span><span>1,234 reviews</span></li>
+          <li><a href="/book/ten">Ten</a><span>Rating: 8.6/10</span><span>2.5k votes</span></li>
+          <li><a href="/book/plain">Plain</a><span>12000 views</span></li></ul>"""
+        val r = NovelPingSource.parseList(html, "https://novelping.com/sort/hot", 1).items.associateBy { it.novelId }
+        assertEquals(4.5, r["rated"]!!.rating!!, 0.001); assertEquals(1234, r["rated"]!!.reviews)
+        assertEquals(4.3, r["ten"]!!.rating!!, 0.001); assertEquals(2500, r["ten"]!!.reviews)
+        assertNull(r["plain"]!!.rating); assertNull(r["plain"]!!.reviews)
     }
 }

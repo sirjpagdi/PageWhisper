@@ -1,12 +1,10 @@
 # Android changelog
 
 ## 0.9.0
-- **Discover tab: multi-source novel discovery.** Search NovelPing, NovelFull, FreeWebNovel and RanobeDB at once. Each source answers on its own:
+- **Discover tab: multi-source novel discovery.** Search NovelPing, NovelFull and FreeWebNovel at once. Each source answers on its own:
   results appear as they arrive, each shows its source, and one source failing (offline, slow, bot check, changed page) never stops the others.
   A source filter, Latest and Completed lists (NovelPing, NovelFull, FreeWebNovel), paging per source, a novel page with cover, synopsis,
   genres and chapters (loaded a page at a time), **Add to Library** and **Open original source**.
-- **RanobeDB** is a metadata source through its official API: series, volumes, other titles, authors, publishers, genres and tags, releases
-  with ISBN and listed links. No chapters. At most 50 requests a minute (the site asks for no more than 60).
 - **Reading:** a chapter opened from Discover goes through the same reader, Kokoro voice, highlight, bookmarks and progress as any other.
   Only the chapter you open is fetched; nothing is fetched ahead for these sites, and nothing is shared. A bot check, CAPTCHA, login or
   paywall is reported, never bypassed, and the original site is offered instead.
@@ -14,6 +12,14 @@
   count) default to empty, so old library files and backups load unchanged; backups carry the new fields only for Discover novels.
   A novel already added by link is upgraded in place, never duplicated or replaced.
 - **FreeWebNovel is 18+:** it stays off until you confirm in Discover.
+- **Popular now:** Trending, Highly rated and Most reviewed shelves under the search box, built from each site's own popular list (one request per
+  site, cached 20 minutes). Ratings and review counts appear only where a site's list shows them; otherwise the shelf says so.
+- **Search engine:** results from all sources are ordered by how well the title matches; searches and lists are cached for the session; one quiet
+  retry after a dropped connection; covers load through a shared loader that keeps downloading when a row scrolls away, retries, and warms covers
+  as results arrive (tap a missing cover to retry).
+- **Reading without pasting links:** every novel page has **Start reading / Continue reading**; reading a chapter from Discover adds the novel to
+  the Library (so progress and bookmarks work); the Open tab links to Discover; the Discover home shows **Continue reading**.
+- **RanobeDB removed** (it has no chapters). A novel saved from it in a test build stays in the Library as a link to its RanobeDB page.
 - Provider requests use an honest user agent (no pretending to be a browser), keep a gap between requests to one site, never use the
   reader proxy, and keep no cookies.
 - List parsing for NovelPing, NovelFull and FreeWebNovel finds novels by link shape rather than CSS class names; covers are found in sibling links,

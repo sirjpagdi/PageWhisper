@@ -30,7 +30,7 @@ data class Novel(
     val coverTry: Long = 0L,
     val fav: Boolean = false,
     // ---- v0.9.0: set only for novels added from Discover. Older files simply lack them (defaults apply). ----
-    /** Provider id ("novelping", "novelfull", "freewebnovel", "ranobedb"), or "" for a novel added by link or an imported book. */
+    /** Provider id ("novelping", "novelfull", "freewebnovel"), or "" for a novel added by link or an imported book. */
     val source: String = "",
     /** The provider's own id for the novel (a slug or a number). */
     val sourceId: String = "",

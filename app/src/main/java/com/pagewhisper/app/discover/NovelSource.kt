@@ -39,7 +39,7 @@ object SourceRegistry {
     const val ROUTE_ALL_ADDRESSES_ON_PROVIDER_HOSTS = true
 
     @Volatile
-    var all: List<NovelSource> = listOf(NovelPingSource(), NovelFullSource(), FreeWebNovelSource(), RanobeDbSource())
+    var all: List<NovelSource> = listOf(NovelPingSource(), NovelFullSource(), FreeWebNovelSource())
 
     fun byId(id: String): NovelSource? = all.firstOrNull { it.id == id }
 

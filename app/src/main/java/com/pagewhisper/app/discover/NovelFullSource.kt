@@ -15,7 +15,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
     override val displayName = "NovelFull"
     override val homeUrl = "https://novelfull.net/"
     override val capabilities = setOf(
-        SourceCapability.SEARCH, SourceCapability.LATEST, SourceCapability.COMPLETED, SourceCapability.METADATA,
+        SourceCapability.SEARCH, SourceCapability.LATEST, SourceCapability.COMPLETED, SourceCapability.TRENDING, SourceCapability.METADATA,
         SourceCapability.CHAPTER_LIST, SourceCapability.CHAPTER_TEXT, SourceCapability.SOURCE_LINKS,
     )
     override val accessNote = "Chapter text is fetched one chapter at a time, only when you open it, and kept on your phone. The site collects content from public sources and does not claim rights for you to republish it."
@@ -28,7 +28,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
             val items = Html.novelLinks(doc, base, listOf(".list-truyen", "#list-page", ".col-truyen-main", "main"), { novelPageSlug(it) }).map {
-                NovelSearchResult("novelfull", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block))
+                NovelSearchResult("novelfull", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block), Html.ratingOf(it.block), Html.reviewsOf(it.block))
             }
             if (items.isEmpty()) Html.unrecognisedList("NovelFull", doc, html)?.let { throw it }
             return SourcePage(items, page, hasNext(doc, page))
@@ -59,7 +59,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
             return NovelMetadata(
                 providerId = "novelfull", novelId = slug, title = title, url = "https://novelfull.net/$slug.html",
                 authors = info["author"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
-                synopsis = synopsis, coverUrl = cover, status = info["status"].orEmpty(), genres = genres,
+                synopsis = synopsis, coverUrl = cover, status = info["status"].orEmpty(), genres = genres, rating = Html.ratingOf(doc), reviews = Html.reviewsOf(doc),
                 links = listOf(SourceLink("Original page", "https://novelfull.net/$slug.html")),
             )
         }
@@ -114,7 +114,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
     }
 
     override suspend fun browse(kind: BrowseKind, page: Int): SourcePage<NovelSearchResult> {
-        val path = if (kind == BrowseKind.LATEST) "latest-release-novel" else "completed-novel"
+        val path = when (kind) { BrowseKind.LATEST -> "latest-release-novel"; BrowseKind.COMPLETED -> "completed-novel"; BrowseKind.TRENDING -> "hot-novel" }
         val url = "https://novelfull.net/$path?page=$page"
         return parseList(fetchPage(url, "NovelFull list"), url, page)
     }

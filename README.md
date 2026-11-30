@@ -3,7 +3,7 @@
 A native Android reader that speaks web novel chapters, EPUB books and PDF books with Kokoro voices that run **on your phone**. Kotlin and Jetpack Compose, no WebView in
 the app's own screens, no account, no server. `FEATURES.md` holds the spec of its features.
 
-> **0.9.0:** a **Discover** tab searches NovelPing, NovelFull, FreeWebNovel and RanobeDB together and adds novels to the same Library
+> **0.9.0:** a **Discover** tab searches NovelPing, NovelFull and FreeWebNovel together and adds novels to the same Library
 > (see [docs/PROVIDERS.md](docs/PROVIDERS.md) for what each source can do and what is unverified).
 >
 > **0.8.0:** a new look across the app: the Library is a cover grid with a continue card, favourites and sorting; Read, Open and Settings share

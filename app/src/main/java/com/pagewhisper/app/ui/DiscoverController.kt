@@ -1,7 +1,6 @@
 package com.pagewhisper.app.ui
 
 import com.pagewhisper.app.data.Repo
-import com.pagewhisper.app.discover.BookDetail
 import com.pagewhisper.app.discover.BrowseKind
 import com.pagewhisper.app.discover.DiscoverEngine
 import com.pagewhisper.app.discover.FailureKind
@@ -10,8 +9,9 @@ import com.pagewhisper.app.discover.NovelMetadata
 import com.pagewhisper.app.discover.NovelSearchResult
 import com.pagewhisper.app.discover.NovelSource
 import com.pagewhisper.app.discover.OkHttpGateway
+import com.pagewhisper.app.discover.PageCache
 import com.pagewhisper.app.discover.ProviderState
-import com.pagewhisper.app.discover.RanobeDbSource
+import com.pagewhisper.app.discover.Relevance
 import com.pagewhisper.app.discover.SourceCapability
 import com.pagewhisper.app.discover.SourceException
 import com.pagewhisper.app.discover.SourcePage
@@ -39,6 +39,30 @@ data class DiscoverUi(
     val started: Boolean = false,
 )
 
+/** The popular lists of every source, shown below the search box: Trending, Highly rated, Most reviewed. */
+data class ShelvesUi(
+    val byProvider: Map<String, List<NovelSearchResult>> = emptyMap(),
+    val states: Map<String, ProviderState> = emptyMap(),
+    val loading: Boolean = false,
+    val loadedAt: Long = 0L,
+) {
+    private val all get() = byProvider.values.flatten()
+
+    /** The sources' own popular order, one title from each source in turn. */
+    val trending: List<NovelSearchResult>
+        get() {
+            val lists = byProvider.values.map { it.take(12) }
+            val out = ArrayList<NovelSearchResult>()
+            var i = 0
+            while (out.size < 24 && lists.any { i < it.size }) { lists.forEach { l -> if (i < l.size) out.add(l[i]) }; i++ }
+            return out
+        }
+    val highlyRated: List<NovelSearchResult>
+        get() = all.filter { it.rating != null }.sortedWith(compareByDescending<NovelSearchResult> { it.rating }.thenByDescending { it.reviews ?: 0 }).take(15)
+    val mostReviewed: List<NovelSearchResult>
+        get() = all.filter { it.reviews != null }.sortedByDescending { it.reviews }.take(15)
+}
+
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Ok<T>(val value: T) : Load<T>
@@ -52,69 +76,96 @@ data class DetailUi(
     val chapterPage: Int = 0,
     val chaptersHasMore: Boolean = false,
     val chaptersState: Load<Unit>? = null,
-    val volumes: Map<String, Load<BookDetail>> = emptyMap(),
     /** The last problem when opening a chapter, shown with an "Open original source" button. */
     val readProblem: String = "",
 )
 
 /** The state and actions behind the Discover tab. It uses the same Library and reader as every other tab. */
 class DiscoverController(private val scope: CoroutineScope, private val vm: AppViewModel) {
+    companion object {
+        const val SEARCH_TTL = 10 * 60_000L
+        const val LIST_TTL = 20 * 60_000L
+    }
+
     val ui = MutableStateFlow(DiscoverUi())
+    val shelves = MutableStateFlow(ShelvesUi())
     val detail = MutableStateFlow<DetailUi?>(null)
 
     private var job: Job? = null
+    private var shelfJob: Job? = null
     private var detailJob: Job? = null
 
     private fun source(id: String) = SourceRegistry.byId(id)
 
-    /** Providers that will run: switched on, and 18+ ones only after confirmation. */
-    private fun active(forMode: DiscoverMode): List<NovelSource> {
+    /** Providers that can do [cap], are switched on, and (for 18+ ones) confirmed. */
+    private fun activeFor(cap: SourceCapability): List<NovelSource> {
         val adultOk = Repo.settings.value.adultSourcesOk
-        return SourceRegistry.all.filter { s ->
-            s.id in ui.value.enabled && (!s.adultsOnly || adultOk) &&
-                when (forMode) {
-                    DiscoverMode.SEARCH -> s.supports(SourceCapability.SEARCH)
-                    DiscoverMode.LATEST -> s.supports(SourceCapability.LATEST)
-                    DiscoverMode.COMPLETED -> s.supports(SourceCapability.COMPLETED)
-                }
-        }
+        return SourceRegistry.all.filter { it.id in ui.value.enabled && (!it.adultsOnly || adultOk) && it.supports(cap) }
     }
 
+    private fun capFor(m: DiscoverMode) = when (m) {
+        DiscoverMode.SEARCH -> SourceCapability.SEARCH
+        DiscoverMode.LATEST -> SourceCapability.LATEST
+        DiscoverMode.COMPLETED -> SourceCapability.COMPLETED
+    }
+
+    private fun normQuery(q: String) = q.trim().replace(Regex("\\s+"), " ")
+
     private fun opFor(mode: DiscoverMode, query: String): suspend (NovelSource, Int) -> SourcePage<NovelSearchResult> = when (mode) {
-        DiscoverMode.SEARCH -> { s, p -> s.search(query, p) }
-        DiscoverMode.LATEST -> { s, p -> s.browse(BrowseKind.LATEST, p) }
-        DiscoverMode.COMPLETED -> { s, p -> s.browse(BrowseKind.COMPLETED, p) }
+        DiscoverMode.SEARCH -> { s, p -> PageCache.cached("${s.id}|search|${query.lowercase()}|$p", SEARCH_TTL) { s.search(query, p) } }
+        DiscoverMode.LATEST -> { s, p -> PageCache.cached("${s.id}|latest|$p", LIST_TTL) { s.browse(BrowseKind.LATEST, p) } }
+        DiscoverMode.COMPLETED -> { s, p -> PageCache.cached("${s.id}|completed|$p", LIST_TTL) { s.browse(BrowseKind.COMPLETED, p) } }
     }
 
     fun setMode(m: DiscoverMode) {
-        ui.update { it.copy(mode = m) }
-        if (m != DiscoverMode.SEARCH) start() // browsing needs no text
+        job?.cancel()
+        ui.update { it.copy(mode = m, results = emptyList(), states = emptyMap(), started = false) }
+        if (m != DiscoverMode.SEARCH || ui.value.query.isNotBlank()) start()
     }
 
     fun setQuery(q: String) = ui.update { it.copy(query = q) }
 
-    fun toggleSource(id: String) = ui.update { it.copy(enabled = if (id in it.enabled) it.enabled - id else it.enabled + id) }
+    /** Back to the home view (shelves) from a search or list. */
+    fun clear() {
+        job?.cancel()
+        ui.update { it.copy(query = "", results = emptyList(), states = emptyMap(), started = false, mode = DiscoverMode.SEARCH) }
+    }
+
+    fun toggleSource(id: String) {
+        ui.update { it.copy(enabled = if (id in it.enabled) it.enabled - id else it.enabled + id) }
+        if (ui.value.started) start()
+    }
 
     fun confirmAdult() {
         Repo.updateSettings { it.copy(adultSourcesOk = true) }
         if (ui.value.started) start()
+        loadShelves(force = true)
     }
 
-    /** Starts the current mode on every active provider at once. Results appear as each one answers. */
+    /** Starts the current mode on every active provider at once. Results appear (best match first) as each one answers. */
     fun start() {
         val mode = ui.value.mode
-        val q = ui.value.query.trim()
+        val q = normQuery(ui.value.query)
         if (mode == DiscoverMode.SEARCH && q.isEmpty()) return
         job?.cancel()
-        val list = active(mode)
-        ui.update { it.copy(results = emptyList(), states = list.associate { s -> s.id to ProviderState.Loading }, started = true) }
+        val list = activeFor(capFor(mode))
+        ui.update { it.copy(query = if (mode == DiscoverMode.SEARCH) q else it.query, results = emptyList(), states = list.associate { s -> s.id to ProviderState.Loading }, started = true) }
         job = scope.launch {
-            DiscoverEngine.run(list, op = opFor(mode, q)).collect { u -> apply(u.providerId, u.state, u.results) }
+            DiscoverEngine.run(list, op = opFor(mode, q)).collect { u -> apply(u.providerId, u.state, u.results, mode, q) }
         }
     }
 
-    private fun apply(id: String, st: ProviderState, items: List<NovelSearchResult>) {
-        ui.update { it.copy(states = it.states + (id to st), results = DiscoverEngine.merge(it.results, items)) }
+    private fun apply(id: String, st: ProviderState, items: List<NovelSearchResult>, mode: DiscoverMode, q: String) {
+        warmCovers(id, items)
+        ui.update {
+            val merged = DiscoverEngine.merge(it.results, items)
+            it.copy(states = it.states + (id to st), results = if (mode == DiscoverMode.SEARCH) Relevance.rank(q, merged) else merged)
+        }
+    }
+
+    private fun warmCovers(providerId: String, items: List<NovelSearchResult>) {
+        val home = source(providerId)?.homeUrl
+        CoverLoader.prefetch(items.take(24).map { it.coverUrl }) { home }
     }
 
     /** The next page of one provider, appended below what is already shown. */
@@ -123,12 +174,35 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
         val st = ui.value.states[providerId] as? ProviderState.Done ?: return
         if (!st.hasMore) return
         val mode = ui.value.mode
-        val q = ui.value.query.trim()
+        val q = normQuery(ui.value.query)
         ui.update { it.copy(states = it.states + (providerId to ProviderState.Loading)) }
         scope.launch {
             val u = DiscoverEngine.runOne(s, st.page + 1, DiscoverEngine.TIMEOUT_MS, opFor(mode, q))
-            apply(u.providerId, if (u.state is ProviderState.Failed) st.copy(hasMore = false) else u.state, u.results)
+            apply(u.providerId, if (u.state is ProviderState.Failed) st.copy(hasMore = false) else u.state, u.results, mode, q)
             (u.state as? ProviderState.Failed)?.let { vm.toast(it.message) }
+        }
+    }
+
+    // ================= shelves: trending, highly rated, most reviewed =================
+
+    /** Loads the sources' popular lists once (cached 20 minutes). Costs one request per source. */
+    fun loadShelves(force: Boolean = false) {
+        val cur = shelves.value
+        if (!force && cur.byProvider.isNotEmpty() && System.currentTimeMillis() - cur.loadedAt < LIST_TTL) return
+        if (cur.loading && !force) return
+        shelfJob?.cancel()
+        val list = activeFor(SourceCapability.TRENDING)
+        if (force) PageCache.clear()
+        shelves.update { ShelvesUi(states = list.associate { s -> s.id to ProviderState.Loading }, loading = list.isNotEmpty(), loadedAt = System.currentTimeMillis()) }
+        shelfJob = scope.launch {
+            DiscoverEngine.run(list) { s, p -> PageCache.cached("${s.id}|trending|$p", LIST_TTL) { s.browse(BrowseKind.TRENDING, p) } }.collect { u ->
+                warmCovers(u.providerId, u.results)
+                shelves.update { sh ->
+                    val by = if (u.state is ProviderState.Done) sh.byProvider + (u.providerId to u.results) else sh.byProvider
+                    val states = sh.states + (u.providerId to u.state)
+                    sh.copy(byProvider = by, states = states, loading = states.values.any { it is ProviderState.Loading })
+                }
+            }
         }
     }
 
@@ -137,7 +211,11 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
     fun openDetail(r: NovelSearchResult) {
         detailJob?.cancel()
         detail.value = DetailUi(r)
-        val s = source(r.providerId) ?: return
+        val s = source(r.providerId)
+        if (s == null) {
+            detail.update { it?.copy(meta = Load.Failed(FailureKind.UNSUPPORTED, "This source is no longer part of PageWhisper. Use “Open original source”.")) }
+            return
+        }
         detailJob = scope.launch {
             try {
                 val meta = s.metadata(r.novelId)
@@ -149,8 +227,9 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
             } catch (e: Throwable) {
                 detail.update { d -> if (d != null && d.result == r) d.copy(meta = Load.Failed(FailureKind.PARSE, e.message ?: "Failed")) else d }
             }
-            if (s.supports(SourceCapability.CHAPTER_LIST)) loadMoreChapters()
         }
+        // The chapter list loads at the same time as the details, not after them.
+        if (s.supports(SourceCapability.CHAPTER_LIST)) loadMoreChapters()
     }
 
     fun closeDetail() { detailJob?.cancel(); detail.value = null }
@@ -164,7 +243,7 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
         detail.update { it?.copy(chaptersState = Load.Loading) }
         scope.launch {
             try {
-                val r = s.chapters(d.result.novelId, page)
+                val r = DiscoverEngine.withRetry { s.chapters(d.result.novelId, page) }
                 detail.update { cur ->
                     if (cur == null || cur.result != d.result) cur
                     else cur.copy(
@@ -179,26 +258,6 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
             } catch (e: Throwable) {
                 detail.update { cur -> if (cur != null && cur.result == d.result) cur.copy(chaptersState = Load.Failed(FailureKind.PARSE, e.message ?: "Failed")) else cur }
             }
-        }
-    }
-
-    /** RanobeDB: one volume's releases and listed links. */
-    fun loadVolume(bookId: String) {
-        val d = detail.value ?: return
-        val s = source(d.result.providerId) as? RanobeDbSource ?: return
-        if (d.volumes[bookId] != null) return
-        detail.update { it?.copy(volumes = it.volumes + (bookId to Load.Loading)) }
-        scope.launch {
-            val res: Load<BookDetail> = try {
-                Load.Ok(s.book(bookId))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SourceException) {
-                Load.Failed(e.kind, e.message ?: "Failed")
-            } catch (e: Throwable) {
-                Load.Failed(FailureKind.PARSE, e.message ?: "Failed")
-            }
-            detail.update { it?.copy(volumes = it.volumes + (bookId to res)) }
         }
     }
 
@@ -222,16 +281,31 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
         val cover = meta.coverUrl
         if (cover != null && !Repo.hasCover(novel.id)) {
             scope.launch {
-                try { Repo.saveCover(novel.id, Fetcher.toCover(OkHttpGateway.bytes(cover)).jpeg) }
+                try { Repo.saveCover(novel.id, Fetcher.toCover(OkHttpGateway.bytes(cover, source(meta.providerId)?.homeUrl)).jpeg) }
                 catch (e: CancellationException) { throw e }
-                catch (_: Throwable) { Repo.markCoverTry(novel.id) } // no cover is fine; the Library can still show the title
+                catch (_: Throwable) { Repo.markCoverTry(novel.id) } // no cover is fine; the Library still shows the title
             }
         }
     }
 
-    /** Opens one chapter in the existing reader. A failure stays here with an "Open original source" action. */
+    /** "Start reading" or "Continue reading": no link to paste. Opens the saved place, or the first chapter. */
+    fun startReading() {
+        val d = detail.value ?: return
+        val entry = libraryEntry(d.result)
+        if (entry != null && entry.url != entry.sourceUrl) { vm.continueNovel(entry); return }
+        val first = d.chapters.minWithOrNull(compareBy<NovelChapter> { it.number ?: Double.MAX_VALUE }) ?: d.chapters.firstOrNull()
+        if (first == null) { vm.toast(if (d.chaptersState is Load.Loading) "The chapter list is still loading." else "No chapters are listed yet."); return }
+        readChapter(first)
+    }
+
+    /**
+     * Opens one chapter in the existing reader. Reading a novel puts it in the Library (progress and bookmarks need it).
+     * A failure stays here with an "Open original source" action.
+     */
     fun readChapter(ch: NovelChapter) {
+        val d = detail.value
         detail.update { it?.copy(readProblem = "") }
+        if (d != null && libraryEntry(d.result) == null && d.meta is Load.Ok) addToLibrary()
         scope.launch {
             val ok = vm.fetchChapterAwait(ch.url)
             if (!ok) detail.update { it?.copy(readProblem = vm.fetchUi.value.text.ifEmpty { "This chapter could not be opened." }) }

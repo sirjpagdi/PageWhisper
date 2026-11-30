@@ -1,10 +1,10 @@
 package com.pagewhisper.app.discover
 
 /** What a provider can do. The Discover screen only offers actions a provider declares. */
-enum class SourceCapability { SEARCH, LATEST, COMPLETED, METADATA, CHAPTER_LIST, CHAPTER_TEXT, SOURCE_LINKS }
+enum class SourceCapability { SEARCH, LATEST, COMPLETED, TRENDING, METADATA, CHAPTER_LIST, CHAPTER_TEXT, SOURCE_LINKS }
 
 /** Which catalog page of a provider to browse. */
-enum class BrowseKind { LATEST, COMPLETED }
+enum class BrowseKind { LATEST, COMPLETED, TRENDING }
 
 /** Why a provider call failed. One provider failing never stops another (see [DiscoverEngine]). */
 enum class FailureKind {
@@ -27,24 +27,14 @@ data class NovelSearchResult(
     val url: String,
     val coverUrl: String? = null,
     val author: String? = null,
-    /** A short line such as "Full - 3954 chapters" or "Series · 12 volumes". */
+    /** A short line such as "Full - 3954 chapters". */
     val summary: String? = null,
+    /** Rating on a 0-5 scale and the number of reviews or ratings, when the site's list shows them. */
+    val rating: Double? = null,
+    val reviews: Int? = null,
 )
 
 data class SourceLink(val label: String, val url: String)
-
-/** A print, digital or audio release (RanobeDB). */
-data class ReleaseInfo(
-    val title: String,
-    val date: String,
-    val format: String,
-    val language: String = "",
-    val isbn13: String? = null,
-    val links: List<SourceLink> = emptyList(),
-)
-
-/** A volume of a series (RanobeDB). */
-data class VolumeInfo(val bookId: String, val title: String, val date: String, val coverUrl: String?)
 
 data class NovelMetadata(
     val providerId: String,
@@ -60,8 +50,9 @@ data class NovelMetadata(
     val tags: List<String> = emptyList(),
     val publishers: List<String> = emptyList(),
     val links: List<SourceLink> = emptyList(),
-    val volumes: List<VolumeInfo> = emptyList(),
     val chapterCount: Int? = null,
+    val rating: Double? = null,
+    val reviews: Int? = null,
 )
 
 data class NovelChapter(val number: Double?, val title: String, val url: String)

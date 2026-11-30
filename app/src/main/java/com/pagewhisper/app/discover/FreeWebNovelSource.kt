@@ -15,7 +15,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
     override val homeUrl = "https://freewebnovel.com/"
     override val adultsOnly = true
     override val capabilities = setOf(
-        SourceCapability.SEARCH, SourceCapability.LATEST, SourceCapability.COMPLETED, SourceCapability.METADATA,
+        SourceCapability.SEARCH, SourceCapability.LATEST, SourceCapability.COMPLETED, SourceCapability.TRENDING, SourceCapability.METADATA,
         SourceCapability.CHAPTER_LIST, SourceCapability.CHAPTER_TEXT, SourceCapability.SOURCE_LINKS,
     )
     override val accessNote = "18+ site. If it shows a bot check, PageWhisper stops and offers the original site instead; it never tries to get around it. Chapters are fetched one at a time, only when you open them."
@@ -26,7 +26,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
             val items = Html.novelLinks(doc, base, listOf(".ul-list1", ".list-novel", ".col-content", "main"), { novelPageSlug(it) }).map {
-                NovelSearchResult("freewebnovel", it.slug, it.title, it.url, it.cover, null, Html.summaryOf(it.block))
+                NovelSearchResult("freewebnovel", it.slug, it.title, it.url, it.cover, null, Html.summaryOf(it.block), Html.ratingOf(it.block), Html.reviewsOf(it.block))
             }
             if (items.isEmpty()) Html.unrecognisedList("FreeWebNovel", doc, html)?.let { throw it }
             val more = doc.select(".page a[href], .pagination a[href]").any { a ->
@@ -53,7 +53,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
                 altTitles = field("Alternative").split(",", ";").map { it.trim() }.filter { it.isNotEmpty() },
                 authors = field("Author").split(",").map { it.trim() }.filter { it.isNotEmpty() },
                 synopsis = synopsis, coverUrl = Html.img(base, doc.selectFirst(".pic img, .m-imgtxt img, img[itemprop=image]")),
-                status = field("Status"), genres = genres,
+                status = field("Status"), genres = genres, rating = Html.ratingOf(doc), reviews = Html.reviewsOf(doc),
                 links = listOf(SourceLink("Original page", "https://freewebnovel.com/novel/$slug")),
             )
         }
@@ -112,7 +112,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
     }
 
     override suspend fun browse(kind: BrowseKind, page: Int): SourcePage<NovelSearchResult> {
-        val path = if (kind == BrowseKind.LATEST) "sort/latest-release" else "sort/completed-novel"
+        val path = when (kind) { BrowseKind.LATEST -> "sort/latest-release"; BrowseKind.COMPLETED -> "sort/completed-novel"; BrowseKind.TRENDING -> "sort/most-popular" }
         val url = "https://freewebnovel.com/$path" + if (page > 1) "/$page" else ""
         return parseList(get(url, "FreeWebNovel list"), url, page)
     }

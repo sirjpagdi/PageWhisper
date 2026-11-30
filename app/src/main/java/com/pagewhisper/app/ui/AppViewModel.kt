@@ -445,13 +445,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val src = SourceRegistry.byId(n.source)
         val neverRead = n.url == n.sourceUrl // the address is still the novel page: no chapter has been opened yet
         when {
-            src == null || !src.supports(SourceCapability.CHAPTER_TEXT) -> { toast("This source has no chapters to read here. Use “Open original source”."); discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
+            src == null -> { toast("This source is no longer part of PageWhisper. Opening its page."); openExternal(n.sourceUrl.ifEmpty { n.url }) }
+            !src.supports(SourceCapability.CHAPTER_TEXT) -> { toast("This source has no chapters to read here. Use “Open original source”."); discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
             neverRead -> {
                 val first = Repo.tocItems(n.id).firstOrNull()?.url
                 if (first != null) fetchChapter(first) else { discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
             }
             else -> fetchChapter(n.url)
         }
+    }
+
+    /** Opens an address in the phone's browser. */
+    fun openExternal(url: String) {
+        try {
+            getApplication<Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Throwable) { toast("Could not open that address.") }
     }
 
     private fun searchResultOf(n: Novel) = com.pagewhisper.app.discover.NovelSearchResult(n.source, n.sourceId, n.title, n.sourceUrl.ifEmpty { n.url }, null, n.author.ifEmpty { null }, null)
