@@ -26,7 +26,7 @@ class NovelPingSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
             val items = Html.novelLinks(doc, base, listOf(".list-truyen", "#list-page", "main"), { novelPageSlug(it) }).map {
-                NovelSearchResult("novelping", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block), Html.ratingOf(it.block), Html.reviewsOf(it.block))
+                NovelSearchResult("novelping", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.latestChapterOf(it.block) ?: Html.summaryOf(it.block))
             }
             if (items.isEmpty()) Html.unrecognisedList("NovelPing", doc, html)?.let { throw it }
             return SourcePage(items, page, nextExists(doc, page))
@@ -56,7 +56,7 @@ class NovelPingSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
                 providerId = "novelping", novelId = slug, title = title, url = "https://novelping.com/book/$slug",
                 authors = info["author"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
                 synopsis = synopsis, coverUrl = Html.img(base, doc.selectFirst(".book img, img[itemprop=image], .cover img, img.cover")),
-                status = info["status"].orEmpty(), genres = genres, rating = Html.ratingOf(doc), reviews = Html.reviewsOf(doc),
+                status = info["status"].orEmpty(), genres = genres,
                 links = listOf(SourceLink("Original page", "https://novelping.com/book/$slug")),
             )
         }

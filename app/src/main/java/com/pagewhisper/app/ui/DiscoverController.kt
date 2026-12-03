@@ -39,28 +39,29 @@ data class DiscoverUi(
     val started: Boolean = false,
 )
 
-/** The popular lists of every source, shown below the search box: Trending, Highly rated, Most reviewed. */
+/** The home shelves under the search box: what is popular now and the latest releases, from each source's own lists. */
 data class ShelvesUi(
-    val byProvider: Map<String, List<NovelSearchResult>> = emptyMap(),
-    val states: Map<String, ProviderState> = emptyMap(),
-    val loading: Boolean = false,
+    val popular: Map<String, List<NovelSearchResult>> = emptyMap(),
+    val latest: Map<String, List<NovelSearchResult>> = emptyMap(),
+    val popularStates: Map<String, ProviderState> = emptyMap(),
+    val latestStates: Map<String, ProviderState> = emptyMap(),
     val loadedAt: Long = 0L,
 ) {
-    private val all get() = byProvider.values.flatten()
+    val loading: Boolean get() = (popularStates.values + latestStates.values).any { it is ProviderState.Loading }
+    val loadedAny: Boolean get() = popular.isNotEmpty() || latest.isNotEmpty()
+    val failedAll: Boolean get() = !loading && !loadedAny && (popularStates + latestStates).isNotEmpty()
 
-    /** The sources' own popular order, one title from each source in turn. */
-    val trending: List<NovelSearchResult>
-        get() {
-            val lists = byProvider.values.map { it.take(12) }
-            val out = ArrayList<NovelSearchResult>()
-            var i = 0
-            while (out.size < 24 && lists.any { i < it.size }) { lists.forEach { l -> if (i < l.size) out.add(l[i]) }; i++ }
-            return out
-        }
-    val highlyRated: List<NovelSearchResult>
-        get() = all.filter { it.rating != null }.sortedWith(compareByDescending<NovelSearchResult> { it.rating }.thenByDescending { it.reviews ?: 0 }).take(15)
-    val mostReviewed: List<NovelSearchResult>
-        get() = all.filter { it.reviews != null }.sortedByDescending { it.reviews }.take(15)
+    /** Each source's own order, one title from each source in turn, so no single site fills the shelf. */
+    val popularList: List<NovelSearchResult> get() = interleave(popular)
+    val latestList: List<NovelSearchResult> get() = interleave(latest)
+
+    private fun interleave(by: Map<String, List<NovelSearchResult>>): List<NovelSearchResult> {
+        val lists = by.values.map { it.take(12) }
+        val out = ArrayList<NovelSearchResult>()
+        var i = 0
+        while (out.size < 24 && lists.any { i < it.size }) { lists.forEach { l -> if (i < l.size) out.add(l[i]) }; i++ }
+        return out
+    }
 }
 
 sealed interface Load<out T> {
@@ -183,24 +184,33 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
         }
     }
 
-    // ================= shelves: trending, highly rated, most reviewed =================
+    // ================= shelves: popular now, latest release =================
 
-    /** Loads the sources' popular lists once (cached 20 minutes). Costs one request per source. */
+    /** Loads Popular now and Latest release once (cached 20 minutes). Two requests per source. */
     fun loadShelves(force: Boolean = false) {
         val cur = shelves.value
-        if (!force && cur.byProvider.isNotEmpty() && System.currentTimeMillis() - cur.loadedAt < LIST_TTL) return
+        if (!force && cur.loadedAny && System.currentTimeMillis() - cur.loadedAt < LIST_TTL) return
         if (cur.loading && !force) return
         shelfJob?.cancel()
-        val list = activeFor(SourceCapability.TRENDING)
+        val pop = activeFor(SourceCapability.TRENDING)
+        val lat = activeFor(SourceCapability.LATEST)
         if (force) PageCache.clear()
-        shelves.update { ShelvesUi(states = list.associate { s -> s.id to ProviderState.Loading }, loading = list.isNotEmpty(), loadedAt = System.currentTimeMillis()) }
+        shelves.value = ShelvesUi(
+            popularStates = pop.associate { it.id to ProviderState.Loading },
+            latestStates = lat.associate { it.id to ProviderState.Loading },
+            loadedAt = System.currentTimeMillis(),
+        )
         shelfJob = scope.launch {
-            DiscoverEngine.run(list) { s, p -> PageCache.cached("${s.id}|trending|$p", LIST_TTL) { s.browse(BrowseKind.TRENDING, p) } }.collect { u ->
-                warmCovers(u.providerId, u.results)
-                shelves.update { sh ->
-                    val by = if (u.state is ProviderState.Done) sh.byProvider + (u.providerId to u.results) else sh.byProvider
-                    val states = sh.states + (u.providerId to u.state)
-                    sh.copy(byProvider = by, states = states, loading = states.values.any { it is ProviderState.Loading })
+            launch {
+                DiscoverEngine.run(pop) { s, p -> PageCache.cached("${s.id}|trending|$p", LIST_TTL) { s.browse(BrowseKind.TRENDING, p) } }.collect { u ->
+                    warmCovers(u.providerId, u.results)
+                    shelves.update { sh -> sh.copy(popular = if (u.state is ProviderState.Done) sh.popular + (u.providerId to u.results) else sh.popular, popularStates = sh.popularStates + (u.providerId to u.state)) }
+                }
+            }
+            launch {
+                DiscoverEngine.run(lat) { s, p -> PageCache.cached("${s.id}|latest|$p", LIST_TTL) { s.browse(BrowseKind.LATEST, p) } }.collect { u ->
+                    warmCovers(u.providerId, u.results)
+                    shelves.update { sh -> sh.copy(latest = if (u.state is ProviderState.Done) sh.latest + (u.providerId to u.results) else sh.latest, latestStates = sh.latestStates + (u.providerId to u.state)) }
                 }
             }
         }

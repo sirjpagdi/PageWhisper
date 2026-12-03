@@ -26,7 +26,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
             val items = Html.novelLinks(doc, base, listOf(".ul-list1", ".list-novel", ".col-content", "main"), { novelPageSlug(it) }).map {
-                NovelSearchResult("freewebnovel", it.slug, it.title, it.url, it.cover, null, Html.summaryOf(it.block), Html.ratingOf(it.block), Html.reviewsOf(it.block))
+                NovelSearchResult("freewebnovel", it.slug, it.title, it.url, it.cover, null, Html.latestChapterOf(it.block) ?: Html.summaryOf(it.block))
             }
             if (items.isEmpty()) Html.unrecognisedList("FreeWebNovel", doc, html)?.let { throw it }
             val more = doc.select(".page a[href], .pagination a[href]").any { a ->
@@ -53,7 +53,7 @@ class FreeWebNovelSource(private val http: HttpGateway = OkHttpGateway) : NovelS
                 altTitles = field("Alternative").split(",", ";").map { it.trim() }.filter { it.isNotEmpty() },
                 authors = field("Author").split(",").map { it.trim() }.filter { it.isNotEmpty() },
                 synopsis = synopsis, coverUrl = Html.img(base, doc.selectFirst(".pic img, .m-imgtxt img, img[itemprop=image]")),
-                status = field("Status"), genres = genres, rating = Html.ratingOf(doc), reviews = Html.reviewsOf(doc),
+                status = field("Status"), genres = genres,
                 links = listOf(SourceLink("Original page", "https://freewebnovel.com/novel/$slug")),
             )
         }

@@ -27,11 +27,8 @@ data class NovelSearchResult(
     val url: String,
     val coverUrl: String? = null,
     val author: String? = null,
-    /** A short line such as "Full - 3954 chapters". */
+    /** A short line: the newest chapter ("Chapter 1234: Title") when the list shows one, else e.g. "Full - 3954 chapters". */
     val summary: String? = null,
-    /** Rating on a 0-5 scale and the number of reviews or ratings, when the site's list shows them. */
-    val rating: Double? = null,
-    val reviews: Int? = null,
 )
 
 data class SourceLink(val label: String, val url: String)
@@ -51,8 +48,6 @@ data class NovelMetadata(
     val publishers: List<String> = emptyList(),
     val links: List<SourceLink> = emptyList(),
     val chapterCount: Int? = null,
-    val rating: Double? = null,
-    val reviews: Int? = null,
 )
 
 data class NovelChapter(val number: Double?, val title: String, val url: String)

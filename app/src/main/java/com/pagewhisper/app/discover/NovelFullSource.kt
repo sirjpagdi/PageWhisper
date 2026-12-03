@@ -28,7 +28,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
         fun parseList(html: String, base: String, page: Int): SourcePage<NovelSearchResult> {
             val doc = Jsoup.parse(html, base)
             val items = Html.novelLinks(doc, base, listOf(".list-truyen", "#list-page", ".col-truyen-main", "main"), { novelPageSlug(it) }).map {
-                NovelSearchResult("novelfull", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.summaryOf(it.block), Html.ratingOf(it.block), Html.reviewsOf(it.block))
+                NovelSearchResult("novelfull", it.slug, it.title, it.url, it.cover, Html.clean(it.block?.selectFirst(".author")?.text()).ifEmpty { null }, Html.latestChapterOf(it.block) ?: Html.summaryOf(it.block))
             }
             if (items.isEmpty()) Html.unrecognisedList("NovelFull", doc, html)?.let { throw it }
             return SourcePage(items, page, hasNext(doc, page))
@@ -59,7 +59,7 @@ class NovelFullSource(private val http: HttpGateway = OkHttpGateway) : NovelSour
             return NovelMetadata(
                 providerId = "novelfull", novelId = slug, title = title, url = "https://novelfull.net/$slug.html",
                 authors = info["author"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
-                synopsis = synopsis, coverUrl = cover, status = info["status"].orEmpty(), genres = genres, rating = Html.ratingOf(doc), reviews = Html.reviewsOf(doc),
+                synopsis = synopsis, coverUrl = cover, status = info["status"].orEmpty(), genres = genres,
                 links = listOf(SourceLink("Original page", "https://novelfull.net/$slug.html")),
             )
         }

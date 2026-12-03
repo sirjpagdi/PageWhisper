@@ -12,8 +12,8 @@
   count) default to empty, so old library files and backups load unchanged; backups carry the new fields only for Discover novels.
   A novel already added by link is upgraded in place, never duplicated or replaced.
 - **FreeWebNovel is 18+:** it stays off until you confirm in Discover.
-- **Popular now:** Trending, Highly rated and Most reviewed shelves under the search box, built from each site's own popular list (one request per
-  site, cached 20 minutes). Ratings and review counts appear only where a site's list shows them; otherwise the shelf says so.
+- **Home shelves:** *Popular now* and *Latest release* (with each novel's newest chapter) under the search box, from each site's own lists (two requests
+  per site, cached 20 minutes). Shown as the Library shows novels: 3-column cells, or rows if the Library is in list view; the first nine, then Show more.
 - **Search engine:** results from all sources are ordered by how well the title matches; searches and lists are cached for the session; one quiet
   retry after a dropped connection; covers load through a shared loader that keeps downloading when a row scrolls away, retries, and warms covers
   as results arrive (tap a missing cover to retry).

@@ -100,39 +100,11 @@ object Html {
 
     private val SUMMARY = Regex("((?:full|ongoing|completed)\\s*-\\s*)?\\d[\\d,]*\\s+chapters?", RegexOption.IGNORE_CASE)
 
-    private val RATING_FRACTION = Regex("(\\d(?:\\.\\d+)?)\\s*/\\s*(5|10)\\b")
-    private val RATING_WORD = Regex("(?:rating|rated|score)\\D{0,12}(\\d(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
-    private val REVIEW_COUNT = Regex("(\\d[\\d,.]*[kKmM]?)\\s*(?:reviews?|ratings?|votes?)\\b", RegexOption.IGNORE_CASE)
+    private val CHAPTER_TEXT = Regex("^(?:chapter|ch\\.?|episode|ep\\.?)\\s*#?\\s*\\d", RegexOption.IGNORE_CASE)
 
-    private fun to5(v: Double, scale: Int): Double? {
-        val r = if (scale == 10 || (scale == 0 && v > 5.0)) v / 2.0 else v
-        return r.takeIf { it in 0.1..5.0 }?.let { Math.round(it * 10.0) / 10.0 }
-    }
-
-    /** "1.2k" -> 1200; plain numbers with commas; null if unreadable. */
-    fun count(raw: String): Int? {
-        val t = raw.trim().lowercase().replace(",", "")
-        val mult = when { t.endsWith("k") -> 1_000.0; t.endsWith("m") -> 1_000_000.0; else -> 1.0 }
-        return t.trimEnd('k', 'm').toDoubleOrNull()?.let { (it * mult).toInt() }?.takeIf { it > 0 }
-    }
-
-    /** A rating on a 0-5 scale from a result block or novel page: microdata, data attributes, "4.5/5", "Rating: 4.5". Null when none shows. */
-    fun ratingOf(root: Element?): Double? {
-        if (root == null) return null
-        root.selectFirst("[itemprop=ratingValue]")?.let { e -> (e.attr("content").ifEmpty { e.text() }).toDoubleOrNull()?.let { v -> to5(v, 0)?.let { return it } } }
-        root.selectFirst("[data-rating], [data-score]")?.let { e -> (e.attr("data-rating").ifEmpty { e.attr("data-score") }).toDoubleOrNull()?.let { v -> to5(v, 0)?.let { return it } } }
-        val t = clean(root.text())
-        RATING_FRACTION.find(t)?.let { m -> to5(m.groupValues[1].toDouble(), m.groupValues[2].toInt())?.let { return it } }
-        RATING_WORD.find(t)?.let { m -> to5(m.groupValues[1].toDouble(), 0)?.let { return it } }
-        return null
-    }
-
-    /** Number of reviews or ratings from a result block or novel page, or null. Views are not reviews and are ignored. */
-    fun reviewsOf(root: Element?): Int? {
-        if (root == null) return null
-        root.selectFirst("[itemprop=reviewCount], [itemprop=ratingCount]")?.let { e -> count(e.attr("content").ifEmpty { e.text() })?.let { return it } }
-        return REVIEW_COUNT.find(clean(root.text()))?.let { count(it.groupValues[1]) }
-    }
+    /** The newest chapter shown in a result's block ("Chapter 1234: Title"), taken from a link whose text starts like a chapter name. */
+    fun latestChapterOf(block: Element?): String? =
+        block?.select("a[href]")?.map { clean(it.attr("title").ifEmpty { it.text() }) }?.firstOrNull { CHAPTER_TEXT.containsMatchIn(it) }?.take(80)
 
     /** A short line such as "Full - 3954 chapters" taken from a result's block, or null. */
     fun summaryOf(block: Element?): String? = block?.let { SUMMARY.find(clean(it.text()))?.value?.trim() }

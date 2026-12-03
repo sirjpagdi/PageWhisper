@@ -10,18 +10,16 @@ RanobeDB was in the first test build and has been removed: it lists books and re
 | Type | HTML site | HTML site | HTML site, 18+ |
 | Search | yes | yes | yes (POST, then GET) |
 | Latest / Completed | yes | yes | yes |
-| Popular list (Trending shelf) | /sort/hot | /hot-novel | /sort/most-popular |
+| Popular list (Popular now shelf) | /sort/hot | /hot-novel | /sort/most-popular |
 | Metadata, cover, synopsis | yes | yes | yes |
 | Chapter list | yes, paged | yes, paged | yes, as the site lists it |
 | Chapter text | one chapter, on request | one chapter, on request | one chapter, if no bot check |
-| Rating / review count | only if the page shows them | only if the page shows them | only if the page shows them |
 | Original-source link | yes | yes | yes |
 
 ## What is verified
 Nothing here was checked against a live site by code in the build sandbox; the app was tested on a phone by its owner (v0.9.0 test builds).
 Known to work on a phone: NovelPing search; NovelFull and FreeWebNovel were fixed after a first test showed no results (list pages are now found by link shape).
-Unverified: the Popular-list addresses above, and whether any site's lists show ratings or review counts. If they do not, the "Highly rated" and
-"Most reviewed" shelves stay empty and say so; they never invent numbers.
+Unverified: the Popular-list addresses above. Ratings and review counts are not used: the sites do not show them on their lists.
 
 ## Rules the code follows
 - Search, metadata and links work separately from chapter text. Only the chapter the person opens is fetched.

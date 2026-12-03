@@ -15,9 +15,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -90,17 +96,6 @@ private fun SourcePill(providerId: String) {
     )
 }
 
-private fun compact(n: Int): String = when {
-    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
-    n >= 1_000 -> String.format(Locale.US, "%.1fk", n / 1_000.0)
-    else -> n.toString()
-}
-
-private fun ratingLine(rating: Double?, reviews: Int?): String? {
-    val parts = listOfNotNull(rating?.let { String.format(Locale.US, "★ %.1f", it) }, reviews?.let { compact(it) + " reviews" })
-    return parts.joinToString(" · ").ifEmpty { null }
-}
-
 private fun failureText(f: ProviderState.Failed): String = when (f.kind) {
     FailureKind.BLOCKED -> "The site shows a bot check. PageWhisper does not bypass it. Use the site in your browser."
     FailureKind.NETWORK -> "No connection, or no answer in time."
@@ -120,6 +115,13 @@ fun DiscoverScreen(vm: AppViewModel) {
 
 // ====================================================== search and home ======================================================
 
+private const val SHELF_FIRST = 9   // three rows of three
+private const val SHELF_MORE = 24
+
+/** A full-width item inside the 3-column grid. */
+private fun LazyGridScope.full(key: Any? = null, content: @Composable () -> Unit) =
+    item(key = key, span = { GridItemSpan(maxLineSpan) }) { content() }
+
 @Composable
 private fun SearchView(vm: AppViewModel) {
     val c = LocalPw.current
@@ -129,13 +131,28 @@ private fun SearchView(vm: AppViewModel) {
     val settings by Repo.settings.collectAsStateWithLifecycle()
     val library by Repo.novels.collectAsStateWithLifecycle()
     val uri = LocalUriHandler.current
+    var morePopular by remember { mutableStateOf(false) }
+    var moreLatest by remember { mutableStateOf(false) }
+    val grid = settings.libGrid
 
     LaunchedEffect(Unit) { ctl.loadShelves() }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
+    LazyVerticalGrid(
+        GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        full {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("Discover", trailing = "${SourceRegistry.all.size} sources")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader("Discover", "${SourceRegistry.all.size} sources", Modifier.weight(1f))
+                    Row(Modifier.clip(RoundedCornerShape(12.dp)).background(c.panel)) {
+                        for ((g, icon) in listOf(true to "grid", false to "list")) {
+                            Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (grid == g) c.panel2 else Color.Transparent).clickable { vm.update { it.copy(libGrid = g) } }.padding(10.dp)) {
+                                PwIcon(icon, tint = if (grid == g) c.accent else c.muted, size = 20.dp)
+                            }
+                        }
+                    }
+                }
                 Segmented(listOf("SEARCH" to "Search", "LATEST" to "Latest", "COMPLETED" to "Completed"), ui.mode.name) { ctl.setMode(DiscoverMode.valueOf(it)) }
                 if (ui.mode == DiscoverMode.SEARCH) {
                     OutlinedTextField(
@@ -153,7 +170,7 @@ private fun SearchView(vm: AppViewModel) {
         }
 
         val adultOn = SourceRegistry.all.any { it.adultsOnly && it.id in ui.enabled }
-        if (adultOn && !settings.adultSourcesOk) item {
+        if (adultOn && !settings.adultSourcesOk) full {
             PwCard("18+ source", icon = "info") {
                 Text("FreeWebNovel asks its visitors to be 18 or older, and some of its content is for adults. It stays off until you confirm.", fontSize = 13.sp, color = c.text)
                 PrimaryButton("I am 18 or older", { ctl.confirmAdult() }, Modifier.fillMaxWidth())
@@ -161,7 +178,7 @@ private fun SearchView(vm: AppViewModel) {
         }
 
         if (ui.started) {
-            item {
+            full {
                 PwCard {
                     for (s in SourceRegistry.all.filter { it.id in ui.enabled }) {
                         val st = ui.states[s.id]
@@ -181,71 +198,77 @@ private fun SearchView(vm: AppViewModel) {
                             if (st is ProviderState.Failed) SoftButton("Site", { uri.openUri(s.homeUrl) })
                         }
                     }
-                    SoftButton("Back to trending", { ctl.clear() }, Modifier.fillMaxWidth())
+                    SoftButton("Back to popular", { ctl.clear() }, Modifier.fillMaxWidth())
                 }
             }
-            if (ui.results.isEmpty() && ui.states.values.none { it is ProviderState.Loading }) item { Hint("Nothing to show. Try another spelling, or switch a source on.") }
-            items(ui.results, key = { it.providerId + "|" + it.novelId }) { r -> ResultRow(r) { ctl.openDetail(r) } }
+            if (ui.results.isEmpty() && ui.states.values.none { it is ProviderState.Loading }) full { Hint("Nothing to show. Try another spelling, or switch a source on.") }
+            novelItems(ui.results, grid, "r", subtext = { it.summary }) { ctl.openDetail(it) }
         } else {
             val last = library.filter { it.source.isNotEmpty() && it.url != it.sourceUrl }.maxByOrNull { it.updated }
-            if (last != null) item {
+            if (last != null) full {
                 PwCard("Continue reading", icon = "play") {
                     Text(last.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (last.chapter.isNotEmpty()) Text(last.chapter, fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     PrimaryButton("Continue", { vm.continueNovel(last) }, Modifier.fillMaxWidth(), icon = "play")
                 }
             }
-            shelvesSection(this, shelves, ctl, c)
-        }
-        item { Hint("PageWhisper only finds and links novels, and reads a chapter on your phone when you open it. It does not copy catalogs or share text. Rights to the works stay with their owners; check each site's terms.") }
-    }
-}
 
-private fun shelvesSection(scope: androidx.compose.foundation.lazy.LazyListScope, sh: ShelvesUi, ctl: DiscoverController, c: PwColors) {
-    val loadedAny = sh.byProvider.isNotEmpty()
-    val allFailed = !sh.loading && !loadedAny && sh.states.isNotEmpty()
-    scope.item {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Popular now", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.text)
-            SoftButton("Refresh", { ctl.loadShelves(force = true) })
-        }
-    }
-    if (sh.loading && !loadedAny) scope.item { StatusText("Loading popular novels…") }
-    if (allFailed) scope.item { StatusText("The popular lists could not be loaded. Check your connection, or search above.", error = true) }
-    if (loadedAny) {
-        scope.item { Shelf("Trending", sh.trending, null) { ctl.openDetail(it) } }
-        scope.item { Shelf("Highly rated", sh.highlyRated, "None of the sources show ratings on their popular lists right now.") { ctl.openDetail(it) } }
-        scope.item { Shelf("Most reviewed", sh.mostReviewed, "None of the sources show review counts on their popular lists right now.") { ctl.openDetail(it) } }
-    }
-}
+            // ----- Popular now -----
+            full {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Popular now", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.text)
+                    SoftButton("Refresh", { ctl.loadShelves(force = true) })
+                }
+            }
+            if (shelves.loading && !shelves.loadedAny) full { StatusText("Loading popular novels…") }
+            if (shelves.failedAll) full { StatusText("The lists could not be loaded. Check your connection, or search above.", error = true) }
+            shelfSection(shelves.popularList, grid, "p", morePopular, { morePopular = !morePopular }, ctl, subtext = { SourceRegistry.byId(it.providerId)?.displayName })
 
-@Composable
-private fun Shelf(title: String, items: List<NovelSearchResult>, emptyHint: String?, onOpen: (NovelSearchResult) -> Unit) {
-    val c = LocalPw.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text)
-        if (items.isEmpty()) {
-            if (emptyHint != null) Hint(emptyHint)
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(items, key = { it.providerId + "|" + it.novelId }) { r -> ShelfCard(r) { onOpen(r) } }
+            // ----- Latest release -----
+            if (shelves.latestList.isNotEmpty()) {
+                full { Text("Latest release", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.text) }
+                shelfSection(shelves.latestList, grid, "l", moreLatest, { moreLatest = !moreLatest }, ctl, subtext = { listOfNotNull(it.summary, SourceRegistry.byId(it.providerId)?.displayName).joinToString(" · ") })
             }
         }
+        full { Hint("PageWhisper only finds and links novels, and reads a chapter on your phone when you open it. It does not copy catalogs or share text. Rights to the works stay with their owners; check each site's terms.") }
     }
 }
 
+/** The first nine titles of a shelf (three rows of three), with Show more / Show less. */
+private fun LazyGridScope.shelfSection(
+    all: List<NovelSearchResult>, grid: Boolean, prefix: String, expanded: Boolean, toggle: () -> Unit,
+    ctl: DiscoverController, subtext: (NovelSearchResult) -> String?,
+) {
+    if (all.isEmpty()) return
+    novelItems(all.take(if (expanded) SHELF_MORE else SHELF_FIRST), grid, prefix, subtext) { ctl.openDetail(it) }
+    if (all.size > SHELF_FIRST) full { SoftButton(if (expanded) "Show less" else "Show more", toggle, Modifier.fillMaxWidth()) }
+}
+
+/** Novels as the Library shows them: three-column cells in grid mode, full-width rows in list mode. Keys carry a prefix so one novel can sit in two shelves. */
+private fun LazyGridScope.novelItems(
+    list: List<NovelSearchResult>, grid: Boolean, prefix: String, subtext: (NovelSearchResult) -> String?, onOpen: (NovelSearchResult) -> Unit,
+) {
+    if (grid) gridItems(list, key = { prefix + "|" + it.providerId + "|" + it.novelId }) { r -> NovelCell(r, subtext(r)) { onOpen(r) } }
+    else gridItems(list, key = { prefix + "|" + it.providerId + "|" + it.novelId }, span = { GridItemSpan(maxLineSpan) }) { r -> ResultRow(r, subtext(r)) { onOpen(r) } }
+}
+
+/** A cover with the title below it, the same shape as a Library cell. */
 @Composable
-private fun ShelfCard(r: NovelSearchResult, onClick: () -> Unit) {
+private fun NovelCell(r: NovelSearchResult, sub: String?, onClick: () -> Unit) {
     val c = LocalPw.current
-    Column(Modifier.width(104.dp).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RemoteCover(r.coverUrl, refererFor(r.providerId), Modifier.width(104.dp).height(148.dp))
-        Text(r.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(ratingLine(r.rating, r.reviews) ?: (SourceRegistry.byId(r.providerId)?.displayName ?: ""), fontSize = 11.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).border(1.dp, c.line, shape)) {
+            RemoteCover(r.coverUrl, refererFor(r.providerId), Modifier.fillMaxSize())
+        }
+        Text(r.title, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = c.text)
+        if (!sub.isNullOrEmpty()) Text(sub, fontSize = 11.sp, lineHeight = 14.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** The list view of a novel, the same idea as the Library's list rows. */
 @Composable
-private fun ResultRow(r: NovelSearchResult, onClick: () -> Unit) {
+private fun ResultRow(r: NovelSearchResult, sub: String?, onClick: () -> Unit) {
     val c = LocalPw.current
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -257,8 +280,7 @@ private fun ResultRow(r: NovelSearchResult, onClick: () -> Unit) {
             Text(r.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             SourcePill(r.providerId)
             r.author?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            (listOfNotNull(r.summary, ratingLine(r.rating, r.reviews))).joinToString(" · ").takeIf { it.isNotEmpty() }
-                ?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            if (!sub.isNullOrEmpty()) Text(sub, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -290,7 +312,6 @@ private fun DetailView(vm: AppViewModel, d: DetailUi) {
                     val authors = meta?.authors.orEmpty().ifEmpty { listOfNotNull(d.result.author) }
                     if (authors.isNotEmpty()) Text(authors.joinToString(", "), fontSize = 13.sp, color = c.muted)
                     if (!meta?.status.isNullOrEmpty()) Text(meta!!.status, fontSize = 12.sp, color = c.muted)
-                    ratingLine(meta?.rating ?: d.result.rating, meta?.reviews ?: d.result.reviews)?.let { Text(it, fontSize = 12.sp, color = c.muted) }
                 }
             }
         }

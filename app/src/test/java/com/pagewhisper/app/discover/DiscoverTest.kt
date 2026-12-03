@@ -271,13 +271,11 @@ class DiscoverTest {
         assertEquals(1, m)
     }
 
-    @Test fun ratingsAndReviewCountsAreReadWhenShownAndNullWhenNot() {
-        val html = """<ul><li><a href="/book/rated">Rated</a><span>4.5/5</span><span>1,234 reviews</span></li>
-          <li><a href="/book/ten">Ten</a><span>Rating: 8.6/10</span><span>2.5k votes</span></li>
-          <li><a href="/book/plain">Plain</a><span>12000 views</span></li></ul>"""
-        val r = NovelPingSource.parseList(html, "https://novelping.com/sort/hot", 1).items.associateBy { it.novelId }
-        assertEquals(4.5, r["rated"]!!.rating!!, 0.001); assertEquals(1234, r["rated"]!!.reviews)
-        assertEquals(4.3, r["ten"]!!.rating!!, 0.001); assertEquals(2500, r["ten"]!!.reviews)
-        assertNull(r["plain"]!!.rating); assertNull(r["plain"]!!.reviews)
+    @Test fun latestListShowsTheNewestChapterLine() {
+        val html = """<ul><li><a href="/book/one"><img src="/c/one.jpg">One</a><a href="/book/one/chapter-250-the-end">Chapter 250: The End</a></li>
+          <li><a href="/book/two">Two</a><span>Full - 80 chapters</span></li></ul>"""
+        val r = NovelPingSource.parseList(html, "https://novelping.com/sort/updates", 1).items.associateBy { it.novelId }
+        assertEquals("Chapter 250: The End", r["one"]!!.summary)
+        assertEquals("Full - 80 chapters", r["two"]!!.summary)
     }
 }
