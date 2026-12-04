@@ -66,6 +66,7 @@ object Repo {
         _pron.value = Pron.sanitize(pronFile.read())
         _reading.value = readingFile.read().sanitized()
         _settings.value = settingsFile.read().sanitized()
+        SourceRegistry.configure(_settings.value.sources)
     }
 
     // ---------- settings ----------
@@ -73,6 +74,7 @@ object Repo {
     fun updateSettings(f: (AppSettings) -> AppSettings) {
         val v = f(_settings.value).sanitized()
         _settings.value = v
+        SourceRegistry.configure(v.sources)
         io.launch { settingsFile.write(v) }
     }
 
@@ -230,11 +232,12 @@ object Repo {
         _chapters.value = chapters
         _pron.value = pron
         reading?.let { _reading.value = it }
-        settings?.let { _settings.value = it }
+        // The sites, the age confirmation and the notice belong to this phone, not to a backup: keep them.
+        settings?.let { _settings.value = it.copy(sources = _settings.value.sources, sourcesNoticeOk = _settings.value.sourcesNoticeOk, adultSourcesOk = _settings.value.adultSourcesOk) }
         io.launch {
             novelsFile.write(novels); chaptersFile.write(chapters); pronFile.write(pron)
             reading?.let { readingFile.write(it) }
-            settings?.let { settingsFile.write(it) }
+            settings?.let { settingsFile.write(_settings.value) } // the merged copy, so this phone's sites are not lost
         }
     }
 

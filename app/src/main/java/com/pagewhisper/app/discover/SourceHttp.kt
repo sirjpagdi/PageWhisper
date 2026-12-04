@@ -82,7 +82,7 @@ object Challenge {
  * no proxies and no cookies kept between calls.
  */
 object OkHttpGateway : HttpGateway {
-    const val UA = "PageWhisper/0.9.0 (Android; personal reading app; client-side, no server)"
+    const val UA = "PageWhisper/1.0.0 (Android; personal reading app; client-side, no server)"
     private const val MAX_BODY = 3_000_000L
 
     private val client = OkHttpClient.Builder()

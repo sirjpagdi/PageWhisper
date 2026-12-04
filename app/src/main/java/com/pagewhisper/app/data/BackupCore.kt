@@ -162,8 +162,8 @@ object BackupCore {
             while (id in ids) id = randomId()
             ids.add(id)
             val cover = n.str("cover")?.takeIf { it.length <= COVER_MAX_CHARS && COVER_RE.matches(it) }
-            // Provider fields are untrusted too: the provider must be one we know, the id plain, the page address http(s).
-            val src = n.str("source")?.takeIf { SourceRegistry.byId(it) != null } ?: ""
+            // Site fields are untrusted too: plain ids only, the page address http(s). The site itself need not be set up on this phone.
+            val src = n.str("source")?.takeIf { SRC_ID_RE.matches(it) } ?: ""
             val srcId = if (src.isEmpty()) "" else n.str("sourceId")?.takeIf { SRC_ID_RE.matches(it) } ?: ""
             val validSource = src.isNotEmpty() && srcId.isNotEmpty()
             novels.add(

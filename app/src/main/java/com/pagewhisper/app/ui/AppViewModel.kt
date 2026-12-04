@@ -233,6 +233,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (autoplay) Playback.play(0)
             return true
         }
+        val saved = Repo.novelFor(u)
+        if (saved != null && saved.source.isNotEmpty() && SourceRegistry.byId(saved.source) == null) {
+            fetchUi.set("This novel came from a site that is not active. Turn it on, or add it again, under Discover › Sources.", error = true)
+            return false
+        }
         val provider = if (SourceRegistry.ROUTE_ALL_ADDRESSES_ON_PROVIDER_HOSTS) SourceRegistry.forUrl(u) else null
         if (provider != null) return openProviderChapter(provider, u, autoplay)
         fetchUi.set("Fetching…", busy = true)
@@ -445,7 +450,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val src = SourceRegistry.byId(n.source)
         val neverRead = n.url == n.sourceUrl // the address is still the novel page: no chapter has been opened yet
         when {
-            src == null -> { toast("This source is no longer part of PageWhisper. Opening its page."); openExternal(n.sourceUrl.ifEmpty { n.url }) }
+            src == null -> { toast("This novel's site is not active. Turn it on, or add it again, under Sources."); tab.value = Tab.DISCOVER }
             !src.supports(SourceCapability.CHAPTER_TEXT) -> { toast("This source has no chapters to read here. Use “Open original source”."); discover.openDetail(searchResultOf(n)); tab.value = Tab.DISCOVER }
             neverRead -> {
                 val first = Repo.tocItems(n.id).firstOrNull()?.url

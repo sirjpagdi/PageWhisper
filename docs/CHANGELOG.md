@@ -1,33 +1,29 @@
 # Android changelog
 
-## 0.9.0
-- **Discover tab: multi-source novel discovery.** Search NovelPing, NovelFull and FreeWebNovel at once. Each source answers on its own:
-  results appear as they arrive, each shows its source, and one source failing (offline, slow, bot check, changed page) never stops the others.
-  A source filter, Latest and Completed lists (NovelPing, NovelFull, FreeWebNovel), paging per source, a novel page with cover, synopsis,
-  genres and chapters (loaded a page at a time), **Add to Library** and **Open original source**.
-- **Reading:** a chapter opened from Discover goes through the same reader, Kokoro voice, highlight, bookmarks and progress as any other.
-  Only the chapter you open is fetched; nothing is fetched ahead for these sites, and nothing is shared. A bot check, CAPTCHA, login or
-  paywall is reported, never bypassed, and the original site is offered instead.
-- **Library:** Discover novels live in the same Library. New optional fields (source, source id, original address, author, synopsis, chapter
-  count) default to empty, so old library files and backups load unchanged; backups carry the new fields only for Discover novels.
-  A novel already added by link is upgraded in place, never duplicated or replaced.
-- **FreeWebNovel is 18+:** it stays off until you confirm in Discover.
-- **Home shelves:** *Popular now* and *Latest release* (with each novel's newest chapter) under the search box, from each site's own lists (two requests
-  per site, cached 20 minutes). Shown as the Library shows novels: 3-column cells, or rows if the Library is in list view; the first nine, then Show more.
-- **Search engine:** results from all sources are ordered by how well the title matches; searches and lists are cached for the session; one quiet
-  retry after a dropped connection; covers load through a shared loader that keeps downloading when a row scrolls away, retries, and warms covers
-  as results arrive (tap a missing cover to retry).
-- **Reading without pasting links:** every novel page has **Start reading / Continue reading**; reading a chapter from Discover adds the novel to
-  the Library (so progress and bookmarks work); the Open tab links to Discover; the Discover home shows **Continue reading**.
-- **RanobeDB removed** (it has no chapters). A novel saved from it in a test build stays in the Library as a link to its RanobeDB page.
-- Provider requests use an honest user agent (no pretending to be a browser), keep a gap between requests to one site, never use the
-  reader proxy, and keep no cookies.
-- List parsing for NovelPing, NovelFull and FreeWebNovel finds novels by link shape rather than CSS class names; covers are found in sibling links,
-  lazy-load attributes, srcset and CSS backgrounds. A page that loads but is not understood reports what it saw. FreeWebNovel search tries POST then GET.
+## 1.0.0
+First stable release.
+
+- **Discover.** A new tab to find novels across the sites you choose, and read them in the same reader and Library as everything else.
+- **PageWhisper comes with no sites.** Under **Discover > Sources** you add the sites you want to use (up to six), by typing their address.
+  Before the first one you read and accept a short notice: you choose the sites, PageWhisper does not include or endorse any, and you follow each
+  site's terms and the copyright rules where you live. Each site can be switched on or off, marked adults only (18+, which stays off until you
+  confirm your age), or removed. Sites are kept on the phone and are not part of backups.
+- **Adding a site is checked.** PageWhisper fetches the home page once, recognises the site's address layout from its links (two layouts are
+  supported: `/name.html`, and `/word/name`), and refuses addresses that are not plain public https sites. A bot check or a redirect to another
+  site stops the add with a plain message.
+- **Search across your sites.** All sites are searched at once; results appear as each answers, best title match first. One site failing never
+  stops the others. Searches and lists are cached for the session, a dropped connection is retried once, and covers load through a shared loader.
+- **Home shelves:** *Popular now* and *Latest release* from your sites' own lists, shown like the Library (3 columns, or rows in list view).
+- **Reading:** *Start reading / Continue reading* on every novel page, no link to paste. Reading from Discover adds the novel to the Library.
+  Only the chapter you open is fetched, nothing is fetched ahead, and a bot check, CAPTCHA, sign-in or paywall is reported, never bypassed.
+- **Library:** novels from Discover live in the same Library. New optional fields default to empty, so existing libraries and backups load
+  unchanged. A novel added by link before is upgraded in place, never duplicated. A novel whose site is off or removed says so and can be
+  read again once the site is switched on or added again.
+- Requests use an honest user agent, are spaced out per site, never use the reader proxy and keep no cookies.
 - Fixed: the Library's grid/list choice was reset whenever settings were saved.
-- Tests: `DiscoverTest` (engine, partial failure, limiter, bot-check detection, RanobeDB parsing, address keys, backup compatibility).
-  Its web fixtures are synthetic.
-- versionCode 9, versionName 0.9.0. See `docs/PROVIDERS.md` for limits and unverified parts.
+- Release build: version 1.0.0 (code 10); optional release signing from `keystore.properties`; see `docs/RELEASE.md`.
+- Tests: `DiscoverTest` covers layouts, site detection, address checks, the six-site limit, parsing, search fallback, bot checks, ranking, cache
+  and backup compatibility, on made-up example sites.
 
 ## 0.8.0
 - **New Library layout:** a continue-reading card with progress, a cover grid (3 columns, "CH 12/340" under each title) or a list, Favourites

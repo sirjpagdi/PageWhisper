@@ -58,7 +58,10 @@ import com.pagewhisper.app.discover.NovelMetadata
 import com.pagewhisper.app.discover.NovelSearchResult
 import com.pagewhisper.app.discover.ProviderState
 import com.pagewhisper.app.discover.SourceCapability
+import com.pagewhisper.app.discover.SourceFactory
 import com.pagewhisper.app.discover.SourceRegistry
+import com.pagewhisper.app.model.AppSettings
+import com.pagewhisper.app.model.UserSource
 import java.util.Locale
 
 /** A cover from a provider's address. The download is owned by [CoverLoader], so scrolling away never loses it; tap a missing cover to retry. */
@@ -144,7 +147,7 @@ private fun SearchView(vm: AppViewModel) {
         full {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader("Discover", "${SourceRegistry.all.size} sources", Modifier.weight(1f))
+                    SectionHeader("Discover", "${settings.sources.size} of ${SourceFactory.MAX_SOURCES} sites", Modifier.weight(1f))
                     Row(Modifier.clip(RoundedCornerShape(12.dp)).background(c.panel)) {
                         for ((g, icon) in listOf(true to "grid", false to "list")) {
                             Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (grid == g) c.panel2 else Color.Transparent).clickable { vm.update { it.copy(libGrid = g) } }.padding(10.dp)) {
@@ -163,16 +166,15 @@ private fun SearchView(vm: AppViewModel) {
                     )
                     PrimaryButton("Search all sources", { ctl.start() }, Modifier.fillMaxWidth(), enabled = ui.query.isNotBlank(), icon = "search")
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    for (s in SourceRegistry.all) PwChip(s.displayName + if (s.adultsOnly) " 18+" else "", s.id in ui.enabled) { ctl.toggleSource(s.id) }
-                }
             }
         }
 
-        val adultOn = SourceRegistry.all.any { it.adultsOnly && it.id in ui.enabled }
+        full { SourcesCard(ctl, settings) }
+
+        val adultOn = SourceRegistry.all.any { it.adultsOnly }
         if (adultOn && !settings.adultSourcesOk) full {
             PwCard("18+ source", icon = "info") {
-                Text("FreeWebNovel asks its visitors to be 18 or older, and some of its content is for adults. It stays off until you confirm.", fontSize = 13.sp, color = c.text)
+                Text("A site you marked as adults only (18+) stays off until you confirm that you are 18 or older.", fontSize = 13.sp, color = c.text)
                 PrimaryButton("I am 18 or older", { ctl.confirmAdult() }, Modifier.fillMaxWidth())
             }
         }
@@ -180,7 +182,7 @@ private fun SearchView(vm: AppViewModel) {
         if (ui.started) {
             full {
                 PwCard {
-                    for (s in SourceRegistry.all.filter { it.id in ui.enabled }) {
+                    for (s in SourceRegistry.all) {
                         val st = ui.states[s.id]
                         val needsAge = s.adultsOnly && !settings.adultSourcesOk
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,8 +215,9 @@ private fun SearchView(vm: AppViewModel) {
                 }
             }
 
+            if (settings.sources.isEmpty()) full { Hint("PageWhisper comes with no sites. Add the ones you want to use under Sources above, then search them together and see what is popular.") }
             // ----- Popular now -----
-            full {
+            if (SourceRegistry.all.isNotEmpty()) full {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Popular now", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.text)
                     SoftButton("Refresh", { ctl.loadShelves(force = true) })
@@ -281,6 +284,75 @@ private fun ResultRow(r: NovelSearchResult, sub: String?, onClick: () -> Unit) {
             SourcePill(r.providerId)
             r.author?.let { Text(it, fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (!sub.isNullOrEmpty()) Text(sub, fontSize = 12.sp, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ====================================================== sources ======================================================
+
+private const val SOURCES_NOTICE =
+    "You choose the sites. PageWhisper does not include, recommend, review or endorse any site, and it cannot tell who owns the works on them. " +
+        "Add only sites you are allowed to use, follow each site's terms, and respect copyright where you live. " +
+        "Some sites are for adults only (18+): mark those when you add them. A chapter is fetched only when you open it, and kept on this phone."
+
+/** The sites the person added (at most six), with the form to add one. */
+@Composable
+private fun SourcesCard(ctl: DiscoverController, st: AppSettings) {
+    val c = LocalPw.current
+    val check by ctl.sourceCheck.collectAsStateWithLifecycle()
+    var address by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("") }
+    var adult by remember { mutableStateOf(false) }
+    LaunchedEffect(check) { if (check is SourceCheck.Added) { address = ""; label = ""; adult = false } }
+
+    PwCard("Sources", icon = "link", collapsible = true, startOpen = st.sources.isEmpty()) {
+        if (!st.sourcesNoticeOk) {
+            Text(SOURCES_NOTICE, fontSize = 13.sp, lineHeight = 19.sp, color = c.text)
+            PrimaryButton("I understand", { ctl.acceptSourcesNotice() }, Modifier.fillMaxWidth())
+        } else {
+            if (st.sources.isEmpty()) Text("No sites yet. Add the ones you want to search and read from.", fontSize = 13.sp, color = c.muted)
+            for (s in st.sources) SourceRow(ctl, s)
+            if (st.sources.size < SourceFactory.MAX_SOURCES) {
+                Label("Add a site")
+                OutlinedTextField(
+                    address, { address = it.take(200); ctl.clearSourceMessage() }, Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("https://example.com") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                OutlinedTextField(label, { label = it.take(24) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Name (optional)") })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PwChip("Adults only (18+)", adult) { adult = !adult }
+                }
+                PrimaryButton(
+                    if (check is SourceCheck.Checking) "Checking the site…" else "Check and add",
+                    { ctl.addSource(address, label, adult) },
+                    Modifier.fillMaxWidth(), enabled = address.isNotBlank() && check !is SourceCheck.Checking, icon = "plus",
+                )
+            } else {
+                Hint("You have ${SourceFactory.MAX_SOURCES} of ${SourceFactory.MAX_SOURCES} sites. Remove one to add another.")
+            }
+            when (val k = check) {
+                is SourceCheck.Failed -> StatusText(k.message, error = true)
+                is SourceCheck.Added -> StatusText(k.message)
+                else -> {}
+            }
+            Hint("Sites are kept on this phone only. They are not part of backups, so add them again after moving to a new phone.")
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(ctl: DiscoverController, s: UserSource) {
+    val c = LocalPw.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(s.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(com.pagewhisper.app.discover.Html.host(s.origin), fontSize = 11.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            PwChip(if (s.enabled) "On" else "Off", s.enabled) { ctl.setSourceEnabled(s.id, !s.enabled) }
+            PwChip("18+", s.adult) { ctl.setSourceAdult(s.id, !s.adult) }
+            SoftButton("Remove", { ctl.removeSource(s.id) })
         }
     }
 }

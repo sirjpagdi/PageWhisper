@@ -329,8 +329,8 @@
    "expected": "empirenovel.com/novel/turns-out-im-in-a-villain-clan"
   },
   {
-   "input": "https://freewebnovel.com/novel/turns-out-im-in-a-villain-clan/chapter-582",
-   "expected": "freewebnovel.com/novel/turns-out-im-in-a-villain-clan"
+   "input": "https://reader.example/novel/turns-out-im-in-a-villain-clan/chapter-582",
+   "expected": "reader.example/novel/turns-out-im-in-a-villain-clan"
   },
   {
    "input": "https://x.com/novel/foo",

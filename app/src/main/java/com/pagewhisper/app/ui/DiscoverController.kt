@@ -1,6 +1,11 @@
 package com.pagewhisper.app.ui
 
 import com.pagewhisper.app.data.Repo
+import com.pagewhisper.app.discover.Challenge
+import com.pagewhisper.app.discover.Html
+import com.pagewhisper.app.discover.SiteDetector
+import com.pagewhisper.app.discover.SourceFactory
+import com.pagewhisper.app.model.UserSource
 import com.pagewhisper.app.discover.BrowseKind
 import com.pagewhisper.app.discover.DiscoverEngine
 import com.pagewhisper.app.discover.FailureKind
@@ -34,8 +39,6 @@ data class DiscoverUi(
     val query: String = "",
     val results: List<NovelSearchResult> = emptyList(),
     val states: Map<String, ProviderState> = emptyMap(),
-    /** Providers switched on in the filter. Everything is on at first; the 18+ one also needs confirmation. */
-    val enabled: Set<String> = SourceRegistry.all.map { it.id }.toSet(),
     val started: Boolean = false,
 )
 
@@ -62,6 +65,13 @@ data class ShelvesUi(
         while (out.size < 24 && lists.any { i < it.size }) { lists.forEach { l -> if (i < l.size) out.add(l[i]) }; i++ }
         return out
     }
+}
+
+sealed interface SourceCheck {
+    data object Idle : SourceCheck
+    data object Checking : SourceCheck
+    data class Added(val message: String) : SourceCheck
+    data class Failed(val message: String) : SourceCheck
 }
 
 sealed interface Load<out T> {
@@ -98,10 +108,10 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
 
     private fun source(id: String) = SourceRegistry.byId(id)
 
-    /** Providers that can do [cap], are switched on, and (for 18+ ones) confirmed. */
+    /** Sites that are on, can do [cap], and (for ones marked adults only) have been confirmed. */
     private fun activeFor(cap: SourceCapability): List<NovelSource> {
         val adultOk = Repo.settings.value.adultSourcesOk
-        return SourceRegistry.all.filter { it.id in ui.value.enabled && (!it.adultsOnly || adultOk) && it.supports(cap) }
+        return SourceRegistry.all.filter { (!it.adultsOnly || adultOk) && it.supports(cap) }
     }
 
     private fun capFor(m: DiscoverMode) = when (m) {
@@ -132,9 +142,71 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
         ui.update { it.copy(query = "", results = emptyList(), states = emptyMap(), started = false, mode = DiscoverMode.SEARCH) }
     }
 
-    fun toggleSource(id: String) {
-        ui.update { it.copy(enabled = if (id in it.enabled) it.enabled - id else it.enabled + id) }
+    // ================= Sources: the sites the person adds =================
+
+    val sourceCheck = MutableStateFlow<SourceCheck>(SourceCheck.Idle)
+
+    fun acceptSourcesNotice() = Repo.updateSettings { it.copy(sourcesNoticeOk = true) }
+
+    private fun sourcesChanged() {
+        PageCache.clear()
+        shelves.value = ShelvesUi()
         if (ui.value.started) start()
+        loadShelves(force = true)
+    }
+
+    /**
+     * Adds a site: checks the address, fetches its home page once, and recognises its layout from the links on it. Nothing is
+     * saved unless the layout is recognised. A bot check or a redirect to another site stops it with a plain message.
+     */
+    fun addSource(address: String, name: String, adult: Boolean) {
+        val st = Repo.settings.value
+        if (sourceCheck.value is SourceCheck.Checking) return
+        fun fail(m: String) { sourceCheck.value = SourceCheck.Failed(m) }
+        if (!st.sourcesNoticeOk) return fail("Read and accept the notice first.")
+        if (st.sources.size >= SourceFactory.MAX_SOURCES) return fail("You can add up to ${SourceFactory.MAX_SOURCES} sites. Remove one first.")
+        val origin = SourceFactory.originOf(address) ?: return fail("Enter a plain https address, for example https://example.com")
+        val host = Html.host(origin)
+        if (st.sources.any { Html.host(it.origin) == host }) return fail("That site is already in your list.")
+        sourceCheck.value = SourceCheck.Checking
+        scope.launch {
+            try {
+                val reply = OkHttpGateway.get("$origin/")
+                val html = Challenge.check(reply, host)
+                val finalHost = Html.host(reply.finalUrl)
+                if (finalHost.isNotEmpty() && finalHost.removePrefix("www.") != host.removePrefix("www.")) return@launch fail("That address leads to $finalHost. Enter that address instead.")
+                val found = SiteDetector.detect(origin, html)
+                    ?: return@launch fail("PageWhisper could not recognise this site's layout from its home page, so it cannot be added. Sites whose novel pages look like /name.html or /something/name are supported.")
+                val id = SourceFactory.idFor(host, Repo.settings.value.sources.map { it.id }.toSet())
+                val label = name.trim().take(24).ifEmpty { host.removePrefix("www.") }
+                Repo.updateSettings { it.copy(sources = it.sources + UserSource(id, label, origin, found.layout.code, adult, true)) }
+                sourceCheck.value = SourceCheck.Added("$label added (${found.layout.label.trim()}, ${found.novels} novels seen).")
+                sourcesChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SourceException) {
+                fail(e.message ?: "Could not reach that site.")
+            } catch (e: Throwable) {
+                fail("Could not reach that site: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun clearSourceMessage() { if (sourceCheck.value !is SourceCheck.Checking) sourceCheck.value = SourceCheck.Idle }
+
+    fun removeSource(id: String) {
+        Repo.updateSettings { st -> st.copy(sources = st.sources.filter { it.id != id }) }
+        sourcesChanged()
+    }
+
+    fun setSourceEnabled(id: String, on: Boolean) {
+        Repo.updateSettings { st -> st.copy(sources = st.sources.map { if (it.id == id) it.copy(enabled = on) else it }) }
+        sourcesChanged()
+    }
+
+    fun setSourceAdult(id: String, adult: Boolean) {
+        Repo.updateSettings { st -> st.copy(sources = st.sources.map { if (it.id == id) it.copy(adult = adult) else it }) }
+        sourcesChanged()
     }
 
     fun confirmAdult() {
@@ -256,10 +328,11 @@ class DiscoverController(private val scope: CoroutineScope, private val vm: AppV
                 val r = DiscoverEngine.withRetry { s.chapters(d.result.novelId, page) }
                 detail.update { cur ->
                     if (cur == null || cur.result != d.result) cur
-                    else cur.copy(
-                        chapters = (cur.chapters + r.items).distinctBy { it.url }, chapterPage = page,
-                        chaptersHasMore = r.hasMore && r.items.isNotEmpty(), chaptersState = Load.Ok(Unit),
-                    )
+                    else {
+                        val merged = (cur.chapters + r.items).distinctBy { it.url }
+                        // A site that ignores the page number would repeat itself: stop when a page adds nothing new.
+                        cur.copy(chapters = merged, chapterPage = page, chaptersHasMore = r.hasMore && merged.size > cur.chapters.size, chaptersState = Load.Ok(Unit))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

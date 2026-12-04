@@ -44,7 +44,7 @@ fun OpenScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         SectionHeader("Read from the web")
         PwCard("Find a novel", icon = "search") {
-            Text("Search NovelPing, NovelFull and FreeWebNovel together, see what is popular, and start reading without pasting a link.", fontSize = 13.sp, color = LocalPw.current.text)
+            Text("Search the sites you added under Sources, see what is popular, and start reading without pasting a link.", fontSize = 13.sp, color = LocalPw.current.text)
             PrimaryButton("Open Discover", { vm.tab.value = Tab.DISCOVER }, Modifier.fillMaxWidth(), icon = "search")
         }
         PwCard("Fetch a chapter", icon = "link") {

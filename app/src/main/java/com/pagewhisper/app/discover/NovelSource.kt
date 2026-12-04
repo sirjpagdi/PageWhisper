@@ -30,16 +30,22 @@ interface NovelSource {
     fun <T> unsupported(what: String): T = throw SourceException(FailureKind.UNSUPPORTED, "$displayName does not offer: $what")
 }
 
-/** The four providers of v0.9.0, and the lookup from an address to its provider. */
+/** The sites the person added, and the lookup from an address to its site. */
 object SourceRegistry {
     /**
-     * When true, any address on a provider's host (also ones a user pasted before v0.9.0) is read through the provider
-     * adapter: honest user agent, no reader proxy, no background pre-fetching. See docs/PROVIDERS.md.
+     * When true, any address on one of the person's sites (also ones pasted before Discover existed) is read through the provider
+     * adapter: honest user agent, no reader proxy, no background pre-fetching. See docs/SOURCES.md.
      */
     const val ROUTE_ALL_ADDRESSES_ON_PROVIDER_HOSTS = true
 
+    /** The sites that are on right now. Empty until the person adds one: PageWhisper ships with none. */
     @Volatile
-    var all: List<NovelSource> = listOf(NovelPingSource(), NovelFullSource(), FreeWebNovelSource())
+    var all: List<NovelSource> = emptyList()
+
+    /** Rebuilds the live sources from the saved ones. Called whenever settings load or change. */
+    fun configure(saved: List<com.pagewhisper.app.model.UserSource>) {
+        all = saved.filter { it.enabled }.mapNotNull { SourceFactory.create(it) }
+    }
 
     fun byId(id: String): NovelSource? = all.firstOrNull { it.id == id }
 

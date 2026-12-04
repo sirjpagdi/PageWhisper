@@ -30,7 +30,7 @@ data class Novel(
     val coverTry: Long = 0L,
     val fav: Boolean = false,
     // ---- v0.9.0: set only for novels added from Discover. Older files simply lack them (defaults apply). ----
-    /** Provider id ("novelping", "novelfull", "freewebnovel"), or "" for a novel added by link or an imported book. */
+    /** The id of the site (from Discover > Sources) the novel came from, or "" for a novel added by link or an imported book. */
     val source: String = "",
     /** The provider's own id for the novel (a slug or a number). */
     val sourceId: String = "",
@@ -96,6 +96,17 @@ data class ReadingStyle(
     }
 }
 
+/** A site the person added: where it is, how its addresses look (see Layout), and whether it is on and adults only. */
+@Serializable
+data class UserSource(
+    val id: String,
+    val name: String,
+    val origin: String,
+    val layout: String,
+    val adult: Boolean = false,
+    val enabled: Boolean = true,
+)
+
 @Serializable
 data class AppSettings(
     val voice: String = "af_heart",
@@ -114,8 +125,12 @@ data class AppSettings(
     val hiddenVoices: List<String> = emptyList(),
     val libGrid: Boolean = true,
     val libSort: String = "recent",
-    /** The person confirmed they are 18 or older, which unlocks providers that ask for it (FreeWebNovel). Not part of backups. */
+    /** The person confirmed they are 18 or older, which unlocks sites they marked as adults only. Not part of backups. */
     val adultSourcesOk: Boolean = false,
+    /** The sites the person added under Discover > Sources (at most six). PageWhisper includes none. Not part of backups. */
+    val sources: List<UserSource> = emptyList(),
+    /** The person read and accepted the notice shown before adding the first site. */
+    val sourcesNoticeOk: Boolean = false,
 ) {
     fun sanitized(): AppSettings = AppSettings(
         voice = voice,
@@ -132,6 +147,8 @@ data class AppSettings(
         libGrid = libGrid,
         libSort = if (libSort in LIB_SORTS) libSort else "recent",
         adultSourcesOk = adultSourcesOk,
+        sources = com.pagewhisper.app.discover.SourceFactory.clean(sources),
+        sourcesNoticeOk = sourcesNoticeOk,
     )
 
     companion object {
